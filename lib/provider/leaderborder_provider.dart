@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import 'package:tax_hrm/provider/language_provider.dart';
 import 'package:tax_hrm/api/attendanceapi.dart';
 import 'package:tax_hrm/models/top_hrm_model.dart';
+import 'package:tax_hrm/services/leaderboard_calculation_service.dart';
 
 class LeaderborderProvider extends ChangeNotifier {
   // Loading state
@@ -62,9 +63,10 @@ class LeaderborderProvider extends ChangeNotifier {
   }
 
   void processExistingData(List<HrmTopListReport> records, DateTime month) {
-    _hrmTopRecords = records;
+    _hrmTopRecords = LeaderboardCalculationService.instance
+        .applyPaidLeaveHours(records, month.month, month.year);
     _selectedMonth = month;
-    _allRecords = List.from(records);
+    _allRecords = List.from(_hrmTopRecords!);
     _processData();
     notifyListeners();
   }
@@ -83,13 +85,15 @@ class LeaderborderProvider extends ChangeNotifier {
       final response = await AttendanceApis().getCompanyDataList(monthStr, yearStr);
       
       if (response != null && response is List) {
-        _hrmTopRecords = response.map((item) {
+        var rawRecords = response.map((item) {
           if (item is HrmTopListReport) {
             return item;
           }
           return HrmTopListReport.fromJson(item);
         }).toList();
         
+        _hrmTopRecords = LeaderboardCalculationService.instance
+            .applyPaidLeaveHours(rawRecords, selectedMonthVal, selectedYearVal);
         _selectedMonth = DateTime(selectedYearVal, selectedMonthVal);
         _processData();
       } else {
@@ -186,33 +190,34 @@ class LeaderborderProvider extends ChangeNotifier {
 
   // Convert to WinnerModel for podium display
   List<WinnerModels> convertToWinnerModels(List<HrmTopListReport>? records, int rank) {
-    if (records == null) return [];
+    if (records == null || records.isEmpty) return [];
     
-    final List<WinnerModels> winners = [];
-    for (var emp in records) {
-      final netMinutes = emp.netWorkingMinutes ?? 0;
-      final empRank = _calculateRank(netMinutes);
-      
-      if (empRank == rank) {
-        winners.add(WinnerModels(
-          name: _formatName(emp.empName ?? ''),
-          rank: rank,
-          hours: emp.netWorkingHours ?? '0h 0m',
-          totalDays: emp.totalDays ?? 0,
-          totalBreakHours: emp.totalBreakHours ?? '0h 0m',
-          netWorkingMinutes: netMinutes,
-          officeHours: emp.totalOfficeHours ?? '0h 0m',
-        ));
-      }
-    }
-    return winners;
-  }
+    final sorted = List<HrmTopListReport>.from(records)
+      ..sort((a, b) => (b.netWorkingMinutes ?? 0).compareTo(a.netWorkingMinutes ?? 0));
 
-  int _calculateRank(int netWorkingMinutes) {
-    if (netWorkingMinutes >= 210) return 1;
-    else if (netWorkingMinutes >= 200 && netWorkingMinutes <= 209) return 2;
-    else if (netWorkingMinutes >= 160 && netWorkingMinutes <= 199) return 3;
-    else return 4;
+    Map<String, List<HrmTopListReport>> grouped = {};
+    for (var r in sorted) {
+      final key = r.netWorkingHours ?? '0h 0m';
+      grouped.putIfAbsent(key, () => []).add(r);
+    }
+
+    final uniqueHours = grouped.keys.toList()
+      ..sort((a, b) => _toMinutes(b).compareTo(_toMinutes(a)));
+
+    if (rank <= uniqueHours.length) {
+      final targetHours = uniqueHours[rank - 1];
+      final employees = grouped[targetHours] ?? [];
+      return employees.map((emp) => WinnerModels(
+        name: _formatName(emp.empName ?? ''),
+        rank: rank,
+        hours: emp.netWorkingHours ?? '0h 0m',
+        totalDays: emp.totalDays ?? 0,
+        totalBreakHours: emp.totalBreakHours ?? '0h 0m',
+        netWorkingMinutes: emp.netWorkingMinutes ?? 0,
+        officeHours: emp.totalOfficeHours ?? '0h 0m',
+      )).toList();
+    }
+    return [];
   }
 
   // Refresh data for current month

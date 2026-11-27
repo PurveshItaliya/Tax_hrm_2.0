@@ -14,16 +14,20 @@ class AiChatBubble extends StatelessWidget {
   final AiChatMessage message;
   final Future<bool> Function(String? leaveType, String? reason) onConfirm;
   final VoidCallback onEdit;
+  final void Function(String? leaveType, String? reason)? onEditWithDetails;
   final Function(String fieldName, String value)? onQuickSelect;
   final List<String>? availableLeaveTypes;
+  final Function(String text)? onEditUserMessage;
 
   const AiChatBubble({
     super.key,
     required this.message,
     required this.onConfirm,
     required this.onEdit,
+    this.onEditWithDetails,
     this.onQuickSelect,
     this.availableLeaveTypes,
+    this.onEditUserMessage,
   });
 
   @override
@@ -38,31 +42,27 @@ class AiChatBubble extends StatelessWidget {
   /// User message bubble (right-aligned)
   Widget _buildUserBubble(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
-    final maxBubbleWidth = (size.width * 0.78).clamp(240.0, 520.0);
+    final maxBubbleWidth = (size.width * 0.82).clamp(240.0, 560.0);
 
     return Align(
       alignment: Alignment.centerRight,
       child: Container(
-        margin: const EdgeInsets.only(bottom: 12, left: 40),
+        margin: const EdgeInsets.only(bottom: 10, left: 32),
         constraints: BoxConstraints(maxWidth: maxBubbleWidth),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
         decoration: BoxDecoration(
-          gradient: LinearGradient(
-            colors: [ColorConst.themeColor, ColorConst.darkGreenColor],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ),
+          color: ColorConst.themeColor,
           borderRadius: const BorderRadius.only(
-            topLeft: Radius.circular(16),
-            topRight: Radius.circular(4),
-            bottomLeft: Radius.circular(16),
-            bottomRight: Radius.circular(16),
+            topLeft: Radius.circular(14),
+            topRight: Radius.circular(3),
+            bottomLeft: Radius.circular(14),
+            bottomRight: Radius.circular(14),
           ),
           boxShadow: [
             BoxShadow(
-              color: ColorConst.themeColor.withOpacity(0.25),
-              blurRadius: 8,
-              offset: const Offset(0, 3),
+              color: ColorConst.themeColor.withOpacity(0.2),
+              blurRadius: 6,
+              offset: const Offset(0, 2),
             ),
           ],
         ),
@@ -73,7 +73,7 @@ class AiChatBubble extends StatelessWidget {
               message.text,
               style: TextStyle(
                 fontFamily: fontInterRegularString,
-                fontSize: 14,
+                fontSize: 13.5,
                 color: Colors.white,
                 height: 1.35,
               ),
@@ -82,6 +82,36 @@ class AiChatBubble extends StatelessWidget {
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
+                if (onEditUserMessage != null) ...[
+                  InkWell(
+                    onTap: () => onEditUserMessage!(message.text),
+                    borderRadius: BorderRadius.circular(4),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.edit_outlined,
+                            size: 11,
+                            color: Colors.white.withOpacity(0.9),
+                          ),
+                          const SizedBox(width: 2.5),
+                          Text(
+                            'Edit',
+                            style: TextStyle(
+                              fontFamily: fontInterMediumString,
+                              fontSize: 10,
+                              color: Colors.white.withOpacity(0.9),
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                ],
                 Text(
                   DateFormat('hh:mm a').format(message.timestamp),
                   style: TextStyle(
@@ -104,10 +134,10 @@ class AiChatBubble extends StatelessWidget {
     );
   }
 
-  /// AI message bubble (left-aligned)
+  /// AI message bubble (left-aligned) - Circle icon removed, medium balanced spacing
   Widget _buildAiBubble(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
-    final maxBubbleWidth = (size.width * 0.88).clamp(280.0, 620.0);
+    final maxBubbleWidth = (size.width * 0.94).clamp(280.0, 680.0);
     final isDark = ColorConst.isDark;
 
     final action = message.actionResponse;
@@ -121,132 +151,97 @@ class AiChatBubble extends StatelessWidget {
             message.text.trim() == action.totalSummary?.trim() ||
             message.text.trim() == action.message.trim() ||
             message.text.startsWith('Summary for') ||
-            message.text.startsWith('Attendance summary for'));
+            message.text.startsWith('Attendance summary for') ||
+            message.text.startsWith('Absent Employees') ||
+            message.text.startsWith('Present Employees'));
 
     final bool showTextBubble = !hasEmployeeSummary || !isDuplicateSummaryText;
 
     return Align(
       alignment: Alignment.centerLeft,
       child: Container(
-        margin: const EdgeInsets.only(bottom: 14, right: 24),
+        margin: const EdgeInsets.only(bottom: 10, right: 12),
         constraints: BoxConstraints(maxWidth: maxBubbleWidth),
-        child: Row(
+        child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // AI Bot Avatar
-            Container(
-              width: 32,
-              height: 32,
-              margin: const EdgeInsets.only(top: 2, right: 8),
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [
-                    ColorConst.themeColor,
-                    const Color(0xFF6366F1),
-                  ],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
+            // Text bubble (only shown when not a duplicate of the action card)
+            if (showTextBubble && message.text.trim().isNotEmpty) ...[
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
                 ),
-                shape: BoxShape.circle,
-                boxShadow: [
-                  BoxShadow(
-                    color: ColorConst.themeColor.withOpacity(0.3),
-                    blurRadius: 6,
-                    offset: const Offset(0, 2),
+                margin: EdgeInsets.only(
+                  bottom: (hasLeaveConfirmation || hasEmployeeSummary) ? 6 : 0,
+                ),
+                decoration: BoxDecoration(
+                  color: isDark ? const Color(0xFF1E1E20) : Colors.white,
+                  borderRadius: const BorderRadius.only(
+                    topLeft: Radius.circular(3),
+                    topRight: Radius.circular(14),
+                    bottomLeft: Radius.circular(14),
+                    bottomRight: Radius.circular(14),
                   ),
-                ],
-              ),
-              child: const Icon(
-                Icons.auto_awesome,
-                size: 16,
-                color: Colors.white,
-              ),
-            ),
-
-            // Message Bubble & Action Card
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // Text bubble (only shown when not a duplicate of the action card)
-                  if (showTextBubble && message.text.trim().isNotEmpty) ...[
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 10,
+                  border: Border.all(
+                    color: isDark
+                        ? const Color(0xFF2C2C2E)
+                        : const Color(0xFFE5E7EB),
+                    width: 1,
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withOpacity(isDark ? 0.2 : 0.03),
+                      blurRadius: 6,
+                      offset: const Offset(0, 1),
+                    ),
+                  ],
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      message.text,
+                      style: TextStyle(
+                        fontFamily: fontInterRegularString,
+                        fontSize: 13.5,
+                        color: isDark ? Colors.white : const Color(0xFF1F2937),
+                        height: 1.4,
                       ),
-                      margin: EdgeInsets.only(
-                        bottom: (hasLeaveConfirmation || hasEmployeeSummary) ? 6 : 0,
-                      ),
-                      decoration: BoxDecoration(
-                        color: isDark ? const Color(0xFF1E1E20) : Colors.white,
-                        borderRadius: const BorderRadius.only(
-                          topLeft: Radius.circular(4),
-                          topRight: Radius.circular(16),
-                          bottomLeft: Radius.circular(16),
-                          bottomRight: Radius.circular(16),
-                        ),
-                        border: Border.all(
-                          color: isDark
-                              ? const Color(0xFF2C2C2E)
-                              : const Color(0xFFE5E7EB),
-                          width: 1,
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withOpacity(isDark ? 0.2 : 0.04),
-                            blurRadius: 8,
-                            offset: const Offset(0, 2),
-                          ),
-                        ],
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            message.text,
-                            style: TextStyle(
-                              fontFamily: fontInterRegularString,
-                              fontSize: 13.5,
-                              color: isDark ? Colors.white : const Color(0xFF1F2937),
-                              height: 1.4,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            DateFormat('hh:mm a').format(message.timestamp),
-                            style: TextStyle(
-                              fontFamily: fontInterRegularString,
-                              fontSize: 10,
-                              color: ColorConst.textgrey,
-                            ),
-                          ),
-                        ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      DateFormat('hh:mm a').format(message.timestamp),
+                      style: TextStyle(
+                        fontFamily: fontInterRegularString,
+                        fontSize: 10,
+                        color: ColorConst.textgrey,
                       ),
                     ),
                   ],
-
-                  // Embedded Leave Confirmation Action Card
-                  if (hasLeaveConfirmation) ...[
-                    LeaveConfirmationCard(
-                      action: action,
-                      onConfirm: onConfirm,
-                      onEdit: onEdit,
-                      onQuickSelect: onQuickSelect,
-                      availableLeaveTypes: availableLeaveTypes,
-                    ),
-                  ],
-
-                  // Embedded Employee Attendance Summary Card
-                  if (hasEmployeeSummary) ...[
-                    AiEmployeeSummaryCard(
-                      action: action,
-                      timestamp: message.timestamp,
-                    ),
-                  ],
-                ],
+                ),
               ),
-            ),
+            ],
+
+            // Embedded Leave Confirmation Action Card
+            if (hasLeaveConfirmation) ...[
+              LeaveConfirmationCard(
+                action: action,
+                onConfirm: onConfirm,
+                onEdit: onEdit,
+                onEditWithDetails: onEditWithDetails,
+                onQuickSelect: onQuickSelect,
+                availableLeaveTypes: availableLeaveTypes,
+              ),
+            ],
+
+            // Embedded Employee Attendance Summary Card
+            if (hasEmployeeSummary) ...[
+              AiEmployeeSummaryCard(
+                action: action,
+                timestamp: message.timestamp,
+              ),
+            ],
           ],
         ),
       ),

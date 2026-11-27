@@ -59,9 +59,12 @@ class _WhatsNewPageState extends State<WhatsNewPage> with SingleTickerProviderSt
     String version1011 = 'v1.0.11';
     String versionName1011 = 'Office Punch, Widget Themes & Face Verification';
 
+    String version1012 = 'v1.0.12';
+    String versionName1012 = 'Leaderboard Fixes & Performance Improvements';
+
     versions = Platform.isAndroid 
-        ? ['All', 'v1.0.11', 'v1.0.9', 'v1.0.8', 'v1.0.7', 'v1.0.6', 'v1.0.5', 'v1.0.4', 'v1.0.3', 'v1.0.2', 'v1.0.1', 'v1.0.0'] 
-        : ['All', 'v1.0.11', 'v1.0.9', 'v1.0.8', 'v1.0.7', 'v1.0.5', 'v1.0.4', 'v1.0.3', 'v1.0.2', 'v1.0.1', 'v1.0.0'];
+        ? ['All', 'v1.0.12', 'v1.0.11', 'v1.0.9', 'v1.0.8', 'v1.0.7', 'v1.0.6', 'v1.0.5', 'v1.0.4', 'v1.0.3', 'v1.0.2', 'v1.0.1', 'v1.0.0'] 
+        : ['All', 'v1.0.12', 'v1.0.11', 'v1.0.9', 'v1.0.8', 'v1.0.7', 'v1.0.5', 'v1.0.4', 'v1.0.3', 'v1.0.2', 'v1.0.1', 'v1.0.0'];
     _selectedVersion = 'All';
 
     releaseNotes = [
@@ -799,6 +802,35 @@ class _WhatsNewPageState extends State<WhatsNewPage> with SingleTickerProviderSt
         bgColor: const Color(0xFF00BCD4),
         features: [
           'Fixed face punch verification issues and improved the overall punching flow.',
+        ],
+      ),
+      // --- v1.0.12 New Features Added ---
+      ReleaseNoteItem(
+        id: 47,
+        title: 'Leaderboard Accuracy Fixes',
+        description: 'Fixed incorrect leaderboard counts to ensure accurate rankings and statistics.',
+        version: version1012,
+        versionName: versionName1012,
+        date: 'November 27, 2026',
+        category: 'Both',
+        icon: Icons.leaderboard_rounded,
+        bgColor: const Color(0xFF4CAF50),
+        features: [
+          'Fixed incorrect leaderboard counts to ensure accurate rankings and statistics.',
+        ],
+      ),
+      ReleaseNoteItem(
+        id: 48,
+        title: 'App Performance Improvements',
+        description: 'Improved app performance for a faster, smoother, and more reliable user experience.',
+        version: version1012,
+        versionName: versionName1012,
+        date: 'November 27, 2026',
+        category: 'Both',
+        icon: Icons.speed_rounded,
+        bgColor: const Color(0xFF2196F3),
+        features: [
+          'Improved app performance for a faster, smoother, and more reliable user experience.',
         ],
       ),
     ];

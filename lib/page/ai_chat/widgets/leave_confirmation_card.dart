@@ -13,19 +13,17 @@ import 'package:tax_hrm/utils/navigation.dart';
 import 'package:tax_hrm/utils/titlesfile.dart';
 import 'package:tax_hrm/widigets/toastmessage.dart';
 
-/// Interactive card widget embedded in AI chat message for leave requests.
+/// Ultra-compact, clean leave confirmation card embedded in AI chat messages.
 ///
-/// Behavior:
-/// - If leaveType is ALREADY provided, does NOT ask or show options (clean summary)
-/// - If leaveType is NOT provided, fetches company leave types from API and shows options
-/// - Reason is REQUIRED (no static placeholder allowed); provides interactive reason input
-/// - When submitted successfully:
-///   * Hides the "Submit Leave" and "Edit" buttons
-///   * Shows "View Leave" button that redirects directly to LeaveViewPage / AdminLeavePage
+/// Rules:
+/// - Colors strictly use Theme Primary Color, Green (success), and Red (validation/error).
+/// - No multi-color or amber/yellow palettes.
+/// - Priority-wise compact spacing and height management.
 class LeaveConfirmationCard extends StatefulWidget {
   final AiChatActionResponse action;
   final Future<bool> Function(String? leaveType, String? reason) onConfirm;
   final VoidCallback onEdit;
+  final void Function(String? leaveType, String? reason)? onEditWithDetails;
   final Function(String fieldName, String value)? onQuickSelect;
   final List<String>? availableLeaveTypes;
 
@@ -34,6 +32,7 @@ class LeaveConfirmationCard extends StatefulWidget {
     required this.action,
     required this.onConfirm,
     required this.onEdit,
+    this.onEditWithDetails,
     this.onQuickSelect,
     this.availableLeaveTypes,
   });
@@ -68,8 +67,7 @@ class _LeaveConfirmationCardState extends State<LeaveConfirmationCard> {
             f.toLowerCase().contains('leave') ||
             f.toLowerCase().contains('type'));
 
-    // If leave type is ALREADY provided, do NOT ask for leave type.
-    // If leave type is NOT provided, show options box and fetch all company types from API.
+    // If leave type is not provided and not yet submitted, fetch and show types
     if (!hasInitialLeaveType && !isSubmitted) {
       showOptions = true;
       _loadLeaveTypesFromApi();
@@ -160,8 +158,7 @@ class _LeaveConfirmationCardState extends State<LeaveConfirmationCard> {
 
   @override
   Widget build(BuildContext context) {
-    final effectiveLeaveType =
-        selectedLeaveType ?? widget.action.leaveType;
+    final effectiveLeaveType = selectedLeaveType ?? widget.action.leaveType;
     final hasLeaveType =
         effectiveLeaveType != null && effectiveLeaveType.trim().isNotEmpty;
 
@@ -177,24 +174,36 @@ class _LeaveConfirmationCardState extends State<LeaveConfirmationCard> {
     final isReadyToSubmit = hasLeaveType && hasReason;
     final isDark = ColorConst.isDark;
 
+    final Color cardBorderColor = isSubmitted
+        ? ColorConst.present
+        : (isReadyToSubmit
+            ? ColorConst.themeColor.withOpacity(0.5)
+            : ColorConst.themeColor.withOpacity(0.25));
+
+    final Color headerBgColor = isSubmitted
+        ? ColorConst.present.withOpacity(isDark ? 0.16 : 0.08)
+        : (isReadyToSubmit
+            ? ColorConst.themeColor.withOpacity(isDark ? 0.14 : 0.07)
+            : ColorConst.themeColor.withOpacity(isDark ? 0.10 : 0.05));
+
+    final Color headerTextColor = isSubmitted
+        ? ColorConst.present
+        : ColorConst.themeColor;
+
     return Container(
-      margin: const EdgeInsets.only(top: 10),
+      margin: const EdgeInsets.only(top: 6, bottom: 4),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF242426) : Colors.white,
-        borderRadius: BorderRadius.circular(16),
+        color: isDark ? const Color(0xFF1E1E20) : Colors.white,
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(
-          color: isSubmitted
-              ? const Color(0xFF16A34A)
-              : (isReadyToSubmit
-                  ? const Color(0xFF22C55E)
-                  : const Color(0xFFF59E0B)),
-          width: 1.3,
+          color: cardBorderColor,
+          width: 1.0,
         ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(isDark ? 0.25 : 0.06),
-            blurRadius: 10,
-            offset: const Offset(0, 3),
+            color: Colors.black.withOpacity(isDark ? 0.25 : 0.04),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
           ),
         ],
       ),
@@ -205,13 +214,15 @@ class _LeaveConfirmationCardState extends State<LeaveConfirmationCard> {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             decoration: BoxDecoration(
-              color: isSubmitted
-                  ? const Color(0xFFDCFCE7)
-                  : (isReadyToSubmit
-                      ? const Color(0xFFDCFCE7)
-                      : const Color(0xFFFEF3C7)),
+              color: headerBgColor,
               borderRadius:
-                  const BorderRadius.vertical(top: Radius.circular(15)),
+                  const BorderRadius.vertical(top: Radius.circular(13)),
+              border: Border(
+                bottom: BorderSide(
+                  color: headerTextColor.withOpacity(0.15),
+                  width: 0.8,
+                ),
+              ),
             ),
             child: Row(
               children: [
@@ -219,12 +230,10 @@ class _LeaveConfirmationCardState extends State<LeaveConfirmationCard> {
                   isSubmitted
                       ? Icons.check_circle_rounded
                       : (isReadyToSubmit
-                          ? Icons.check_circle_rounded
-                          : Icons.warning_amber_rounded),
-                  size: 18,
-                  color: (isSubmitted || isReadyToSubmit)
-                      ? const Color(0xFF15803D)
-                      : const Color(0xFFB45309),
+                          ? Icons.check_circle_outline_rounded
+                          : Icons.info_outline_rounded),
+                  size: 17,
+                  color: headerTextColor,
                 ),
                 const SizedBox(width: 8),
                 Expanded(
@@ -232,27 +241,26 @@ class _LeaveConfirmationCardState extends State<LeaveConfirmationCard> {
                     isSubmitted
                         ? 'Leave Submitted Successfully'
                         : (isReadyToSubmit
-                            ? 'Leave Request Ready for Submission'
+                            ? 'Ready for Submission'
                             : (!hasLeaveType && !hasReason
-                                ? 'Details Required: Leave Type & Reason'
+                                ? 'Select Leave Type & Add Reason'
                                 : (!hasLeaveType
-                                    ? 'Details Required: Leave Type'
-                                    : 'Details Required: Reason'))),
+                                    ? 'Select Leave Type'
+                                    : 'Enter Reason'))),
                     style: TextStyle(
                       fontFamily: fontInterSemiBoldString,
                       fontSize: 13,
-                      color: (isSubmitted || isReadyToSubmit)
-                          ? const Color(0xFF15803D)
-                          : const Color(0xFFB45309),
+                      fontWeight: FontWeight.w600,
+                      color: headerTextColor,
                     ),
                   ),
                 ),
                 Container(
                   padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
                   decoration: BoxDecoration(
                     color: ColorConst.themeColor.withOpacity(0.12),
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: BorderRadius.circular(8),
                   ),
                   child: Text(
                     widget.action.isHalfDay
@@ -271,25 +279,19 @@ class _LeaveConfirmationCardState extends State<LeaveConfirmationCard> {
 
           // ── Leave Details Grid ────────────────────────────
           Padding(
-            padding: const EdgeInsets.all(14),
+            padding: const EdgeInsets.all(13),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 // Optional Employee Info Row (Admin Leave)
                 if (widget.action.employeeName != null &&
                     widget.action.employeeName!.trim().isNotEmpty) ...[
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _buildInfoItem(
-                          icon: Icons.person_rounded,
-                          label: 'Employee',
-                          value: widget.action.employeeName!.trim(),
-                        ),
-                      ),
-                    ],
+                  _buildInfoItem(
+                    icon: Icons.person_rounded,
+                    label: 'Employee',
+                    value: widget.action.employeeName!.trim(),
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 10),
                 ],
 
                 // Dates & Day Type Row
@@ -321,9 +323,9 @@ class _LeaveConfirmationCardState extends State<LeaveConfirmationCard> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 10),
 
-                // Leave Type Row (with optional Change toggle if already provided)
+                // Leave Type Row
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -338,44 +340,41 @@ class _LeaveConfirmationCardState extends State<LeaveConfirmationCard> {
                       ),
                     ),
                     if (hasInitialLeaveType && !isSubmitted)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 4),
-                        child: InkWell(
-                          onTap: () {
-                            setState(() {
-                              showOptions = !showOptions;
-                              if (showOptions && dynamicLeaveTypes.isEmpty) {
-                                _loadLeaveTypesFromApi();
-                              }
-                            });
-                          },
-                          borderRadius: BorderRadius.circular(4),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 2,
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  showOptions
-                                      ? Icons.expand_less_rounded
-                                      : Icons.swap_horiz_rounded,
-                                  size: 13,
+                      InkWell(
+                        onTap: () {
+                          setState(() {
+                            showOptions = !showOptions;
+                            if (showOptions && dynamicLeaveTypes.isEmpty) {
+                              _loadLeaveTypesFromApi();
+                            }
+                          });
+                        },
+                        borderRadius: BorderRadius.circular(4),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 3,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                showOptions
+                                    ? Icons.expand_less_rounded
+                                    : Icons.swap_horiz_rounded,
+                                size: 13,
+                                color: ColorConst.themeColor,
+                              ),
+                              const SizedBox(width: 3),
+                              Text(
+                                showOptions ? 'Hide' : 'Change',
+                                style: TextStyle(
+                                  fontFamily: fontInterMediumString,
+                                  fontSize: 11,
                                   color: ColorConst.themeColor,
                                 ),
-                                const SizedBox(width: 2),
-                                Text(
-                                  showOptions ? 'Hide' : 'Change',
-                                  style: TextStyle(
-                                    fontFamily: fontInterMediumString,
-                                    fontSize: 11,
-                                    color: ColorConst.themeColor,
-                                  ),
-                                ),
-                              ],
-                            ),
+                              ),
+                            ],
                           ),
                         ),
                       ),
@@ -383,22 +382,16 @@ class _LeaveConfirmationCardState extends State<LeaveConfirmationCard> {
                 ),
 
                 // ── Dynamic Leave Type Options from API ─────────
-                // Only rendered if leave type was NOT provided, OR user explicitly tapped 'Change'
                 if (showOptions && !isSubmitted) ...[
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 10),
                   Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 10,
-                    ),
+                    padding: const EdgeInsets.all(10),
                     decoration: BoxDecoration(
-                      color: isDark
-                          ? const Color(0xFF332A15)
-                          : const Color(0xFFFFFBEB),
+                      color: ColorConst.themeColor.withOpacity(isDark ? 0.12 : 0.05),
                       borderRadius: BorderRadius.circular(10),
                       border: Border.all(
-                        color: const Color(0xFFFDE68A),
-                        width: 1,
+                        color: ColorConst.themeColor.withOpacity(0.2),
+                        width: 0.8,
                       ),
                     ),
                     child: Column(
@@ -406,21 +399,21 @@ class _LeaveConfirmationCardState extends State<LeaveConfirmationCard> {
                       children: [
                         Row(
                           children: [
-                            const Icon(
+                            Icon(
                               Icons.touch_app_rounded,
                               size: 14,
-                              color: Color(0xFFD97706),
+                              color: ColorConst.themeColor,
                             ),
                             const SizedBox(width: 6),
                             Expanded(
                               child: Text(
                                 hasLeaveType
-                                    ? 'Selected Leave Type: $effectiveLeaveType'
-                                    : 'Select Leave Type to apply directly:',
+                                    ? 'Selected: $effectiveLeaveType'
+                                    : 'Select Leave Type:',
                                 style: TextStyle(
                                   fontFamily: fontInterMediumString,
                                   fontSize: 11.5,
-                                  color: const Color(0xFFD97706),
+                                  color: ColorConst.themeColor,
                                 ),
                               ),
                             ),
@@ -428,8 +421,8 @@ class _LeaveConfirmationCardState extends State<LeaveConfirmationCard> {
                         ),
                         const SizedBox(height: 8),
                         if (isLoadingTypes)
-                          const Padding(
-                            padding: EdgeInsets.symmetric(vertical: 8),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 8),
                             child: Center(
                               child: SizedBox(
                                 width: 18,
@@ -437,7 +430,7 @@ class _LeaveConfirmationCardState extends State<LeaveConfirmationCard> {
                                 child: CircularProgressIndicator(
                                   strokeWidth: 2,
                                   valueColor: AlwaysStoppedAnimation<Color>(
-                                    Color(0xFFD97706),
+                                    ColorConst.themeColor,
                                   ),
                                 ),
                               ),
@@ -447,7 +440,7 @@ class _LeaveConfirmationCardState extends State<LeaveConfirmationCard> {
                           Padding(
                             padding: const EdgeInsets.symmetric(vertical: 6),
                             child: Text(
-                              'No leave types found from company master. Please tap Edit.',
+                              'No leave types found. Please tap Edit.',
                               style: TextStyle(
                                 fontFamily: fontInterRegularString,
                                 fontSize: 11,
@@ -470,9 +463,8 @@ class _LeaveConfirmationCardState extends State<LeaveConfirmationCard> {
                                     selectedLeaveType = type;
                                   });
                                 },
-                                borderRadius: BorderRadius.circular(16),
-                                child: AnimatedContainer(
-                                  duration: const Duration(milliseconds: 200),
+                                borderRadius: BorderRadius.circular(14),
+                                child: Container(
                                   padding: const EdgeInsets.symmetric(
                                     horizontal: 10,
                                     vertical: 5,
@@ -480,13 +472,13 @@ class _LeaveConfirmationCardState extends State<LeaveConfirmationCard> {
                                   decoration: BoxDecoration(
                                     color: isSelected
                                         ? ColorConst.themeColor
-                                        : ColorConst.themeColor.withOpacity(0.1),
-                                    borderRadius: BorderRadius.circular(16),
+                                        : ColorConst.themeColor.withOpacity(0.08),
+                                    borderRadius: BorderRadius.circular(14),
                                     border: Border.all(
                                       color: isSelected
                                           ? ColorConst.themeColor
-                                          : ColorConst.themeColor.withOpacity(0.3),
-                                      width: 1,
+                                          : ColorConst.themeColor.withOpacity(0.25),
+                                      width: 0.8,
                                     ),
                                   ),
                                   child: Row(
@@ -496,7 +488,7 @@ class _LeaveConfirmationCardState extends State<LeaveConfirmationCard> {
                                         isSelected
                                             ? Icons.check_rounded
                                             : Icons.add_rounded,
-                                        size: 13,
+                                        size: 12,
                                         color: isSelected
                                             ? Colors.white
                                             : ColorConst.themeColor,
@@ -523,11 +515,10 @@ class _LeaveConfirmationCardState extends State<LeaveConfirmationCard> {
                   ),
                 ],
 
-                const SizedBox(height: 12),
+                const SizedBox(height: 10),
 
                 // ── Reason Section (Required, never static) ─────
                 if (isSubmitted) ...[
-                  // Read-only reason after submission
                   _buildInfoItem(
                     icon: Icons.short_text_rounded,
                     label: 'Reason',
@@ -536,7 +527,6 @@ class _LeaveConfirmationCardState extends State<LeaveConfirmationCard> {
                         : 'No reason specified',
                   ),
                 ] else ...[
-                  // Interactive reason input field before submission
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -547,7 +537,7 @@ class _LeaveConfirmationCardState extends State<LeaveConfirmationCard> {
                             size: 15,
                             color: hasReason
                                 ? ColorConst.textgrey
-                                : const Color(0xFFDC2626),
+                                : ColorConst.redDarkColors,
                           ),
                           const SizedBox(width: 6),
                           Text(
@@ -556,10 +546,10 @@ class _LeaveConfirmationCardState extends State<LeaveConfirmationCard> {
                               fontFamily: hasReason
                                   ? fontInterRegularString
                                   : fontInterSemiBoldString,
-                              fontSize: 11,
+                              fontSize: 11.5,
                               color: hasReason
                                   ? ColorConst.textgrey
-                                  : const Color(0xFFDC2626),
+                                  : ColorConst.redDarkColors,
                             ),
                           ),
                         ],
@@ -576,8 +566,8 @@ class _LeaveConfirmationCardState extends State<LeaveConfirmationCard> {
                                 ? (isDark
                                     ? const Color(0xFF374151)
                                     : const Color(0xFFE5E7EB))
-                                : const Color(0xFFF87171),
-                            width: hasReason ? 1 : 1.2,
+                                : ColorConst.redDarkColors.withOpacity(0.5),
+                            width: 0.9,
                           ),
                         ),
                         padding: const EdgeInsets.symmetric(
@@ -593,12 +583,11 @@ class _LeaveConfirmationCardState extends State<LeaveConfirmationCard> {
                           },
                           style: TextStyle(
                             fontFamily: fontInterMediumString,
-                            fontSize: 12.5,
+                            fontSize: 13,
                             color: isDark ? Colors.white : Colors.black87,
                           ),
                           decoration: InputDecoration(
-                            hintText:
-                                'Enter reason for leave (e.g., Personal work)...',
+                            hintText: 'Enter reason...',
                             hintStyle: TextStyle(
                               fontFamily: fontInterRegularString,
                               fontSize: 12,
@@ -619,7 +608,7 @@ class _LeaveConfirmationCardState extends State<LeaveConfirmationCard> {
                             style: TextStyle(
                               fontFamily: fontInterRegularString,
                               fontSize: 10.5,
-                              color: const Color(0xFFDC2626),
+                              color: ColorConst.redDarkColors,
                             ),
                           ),
                         ),
@@ -627,10 +616,9 @@ class _LeaveConfirmationCardState extends State<LeaveConfirmationCard> {
                   ),
                 ],
 
-                const SizedBox(height: 14),
+                const SizedBox(height: 12),
 
                 // ── Action Buttons ─────────────────────────────────
-                // If submitted: HIDE submit and edit buttons, show "View Leave"
                 if (isSubmitted) ...[
                   SizedBox(
                     width: double.infinity,
@@ -638,7 +626,7 @@ class _LeaveConfirmationCardState extends State<LeaveConfirmationCard> {
                       onPressed: () => _navigateToLeaveScreen(context),
                       icon: const Icon(
                         Icons.visibility_rounded,
-                        size: 17,
+                        size: 16,
                         color: Colors.white,
                       ),
                       label: Text(
@@ -655,22 +643,32 @@ class _LeaveConfirmationCardState extends State<LeaveConfirmationCard> {
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(10),
                         ),
-                        padding: const EdgeInsets.symmetric(vertical: 11),
+                        padding: const EdgeInsets.symmetric(vertical: 10),
                       ),
                     ),
                   ),
                 ] else ...[
-                  // Not submitted: Show [Edit] and [Submit Leave]
                   Row(
                     children: [
-                      // Edit Button (Navigates to ApplyLeavePage)
+                      // Edit Button
                       Expanded(
                         flex: 1,
                         child: OutlinedButton.icon(
-                          onPressed: isSubmitting ? null : widget.onEdit,
+                          onPressed: isSubmitting
+                              ? null
+                              : () {
+                                  if (widget.onEditWithDetails != null) {
+                                    widget.onEditWithDetails!(
+                                      selectedLeaveType,
+                                      reasonController.text.trim(),
+                                    );
+                                  } else {
+                                    widget.onEdit();
+                                  }
+                                },
                           icon: const Icon(
                             Icons.edit_note_rounded,
-                            size: 17,
+                            size: 16,
                           ),
                           label: Text(
                             'Edit',
@@ -683,7 +681,7 @@ class _LeaveConfirmationCardState extends State<LeaveConfirmationCard> {
                             foregroundColor: ColorConst.themeColor,
                             side: BorderSide(
                               color: ColorConst.themeColor,
-                              width: 1.2,
+                              width: 1.0,
                             ),
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(10),
@@ -694,7 +692,7 @@ class _LeaveConfirmationCardState extends State<LeaveConfirmationCard> {
                       ),
                       const SizedBox(width: 10),
 
-                      // Submit Button (Direct Leave API Call)
+                      // Submit Button
                       Expanded(
                         flex: 1,
                         child: ElevatedButton.icon(
@@ -743,7 +741,7 @@ class _LeaveConfirmationCardState extends State<LeaveConfirmationCard> {
                                 )
                               : const Icon(
                                   Icons.send_rounded,
-                                  size: 16,
+                                  size: 15,
                                   color: Colors.white,
                                 ),
                           label: Text(
@@ -756,7 +754,7 @@ class _LeaveConfirmationCardState extends State<LeaveConfirmationCard> {
                           ),
                           style: ElevatedButton.styleFrom(
                             backgroundColor: isReadyToSubmit
-                                ? const Color(0xFF16A34A)
+                                ? ColorConst.themeColor
                                 : ColorConst.themeColor.withOpacity(0.4),
                             elevation: 0,
                             shape: RoundedRectangleBorder(
@@ -789,7 +787,7 @@ class _LeaveConfirmationCardState extends State<LeaveConfirmationCard> {
         Icon(
           icon,
           size: 15,
-          color: isWarning ? const Color(0xFFDC2626) : ColorConst.textgrey,
+          color: isWarning ? ColorConst.redDarkColors : ColorConst.textgrey,
         ),
         const SizedBox(width: 6),
         Expanded(
@@ -811,9 +809,9 @@ class _LeaveConfirmationCardState extends State<LeaveConfirmationCard> {
                   fontFamily: isWarning
                       ? fontInterMediumString
                       : fontInterSemiBoldString,
-                  fontSize: 12.5,
+                  fontSize: 13,
                   color: isWarning
-                      ? const Color(0xFFDC2626)
+                      ? ColorConst.redDarkColors
                       : (ColorConst.isDark ? Colors.white : Colors.black87),
                 ),
               ),

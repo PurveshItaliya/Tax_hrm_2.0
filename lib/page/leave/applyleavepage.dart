@@ -51,6 +51,11 @@ class _ApplyLeavePageState extends State<ApplyLeavePage> {
     safeAreaBgAndTextColor(context);
     final leaveUserProvider = Provider.of<LeaveUserProvider>(context);
     final empProvider = Provider.of<EmployeMastServices>(context);
+    final bool isAdmin = curentUser is Map &&
+        (curentUser['Role']?.toString().toLowerCase() == 'admin' ||
+            curentUser['Role']?.toString().toLowerCase() == 'sub-admin' ||
+            curentUser['role']?.toString().toLowerCase() == 'admin' ||
+            curentUser['role']?.toString().toLowerCase() == 'sub-admin');
     
     // Calculate leave days whenever dates or selection changes
     _calculateLeaveDays(leaveUserProvider);
@@ -100,7 +105,7 @@ class _ApplyLeavePageState extends State<ApplyLeavePage> {
                                   buildLeaveTypeChips(size, leaveUserProvider),
                                   heightSpacer(size.height * 0.02),
                                   
-                                  if(curentUser['Role'] == 'Admin')...[
+                                  if (isAdmin || curentUser['Role'] == 'Admin')...[
                                     buildEmployeeDropdown(size, leaveUserProvider, empProvider),
                                     heightSpacer(size.height * 0.02),
                                   ],
@@ -142,7 +147,7 @@ class _ApplyLeavePageState extends State<ApplyLeavePage> {
                                     heightSpacer(size.height * 0.02),
                                   ],
 
-                                  if(curentUser['Role'] == 'Admin')...[
+                                  if (isAdmin || curentUser['Role'] == 'Admin')...[
                                     // Leave Status Dropdown
                                     buildLeaveStatusDropdown(size, leaveUserProvider),
                                     heightSpacer(size.height * 0.02),

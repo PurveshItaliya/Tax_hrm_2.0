@@ -167,14 +167,15 @@ class _AnimatedBottomBarState extends State<AnimatedBottomBar> {
                       onPunchSelected: controller.selectFab,
                     ),
                   ),
-                  if (!controller.fabSelected.value)
-                    Positioned(
-                      right: 18,
-                      bottom: (isAdmin ? 72.0 : 86.0) +
-                          MediaQuery.paddingOf(context).bottom +
-                          14.0,
-                      child: _buildAiChatFloatingButton(context),
-                    ),
+                  // Temporarily hidden for Play Store upload — uncomment to re-enable AI Chat button
+                  // if (!controller.fabSelected.value)
+                  //   Positioned(
+                  //     right: 18,
+                  //     bottom: (isAdmin ? 72.0 : 86.0) +
+                  //         MediaQuery.paddingOf(context).bottom +
+                  //         14.0,
+                  //     child: _buildAiChatFloatingButton(context),
+                  //   ),
                 ],
               ),
             ),

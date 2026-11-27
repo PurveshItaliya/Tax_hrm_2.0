@@ -44,10 +44,27 @@ class AiEmployeeSummaryItem {
 
   factory AiEmployeeSummaryItem.fromJson(dynamic jsonInput) {
     if (jsonInput is Map) {
+      final empName = jsonInput['name']?.toString() ??
+          jsonInput['employeeName']?.toString() ??
+          jsonInput['empName']?.toString() ??
+          jsonInput['employee']?.toString() ??
+          jsonInput['userName']?.toString() ??
+          '';
+
+      final empSummary = jsonInput['summary']?.toString() ??
+          jsonInput['status']?.toString() ??
+          jsonInput['attendance']?.toString() ??
+          '';
+
+      final rawImage = jsonInput['image']?.toString();
+      final cleanImage = (rawImage != null && rawImage.trim().isNotEmpty)
+          ? rawImage.replaceAll(RegExp(r'[\r\n\s]+'), '')
+          : null;
+
       return AiEmployeeSummaryItem(
-        name: jsonInput['name']?.toString() ?? '',
-        image: jsonInput['image']?.toString(),
-        summary: jsonInput['summary']?.toString() ?? '',
+        name: empName,
+        image: cleanImage,
+        summary: empSummary,
       );
     }
     return AiEmployeeSummaryItem(
@@ -62,16 +79,38 @@ class AiEmployeeSummaryItem {
     'summary': summary,
   };
 
-  /// Parses present count from summary string (e.g. "26 present, 1 absent...")
+  /// Parses present count from summary string (e.g. "26 present, 1 absent..." or "1 present, 0 absent...")
   String? get presentCount {
     final match = RegExp(r'(\d+)\s+present', caseSensitive: false).firstMatch(summary);
-    return match?.group(1);
+    if (match != null) return match.group(1);
+    if (summary.toLowerCase().contains('present') && !summary.toLowerCase().contains('0 present')) {
+      return '1';
+    }
+    return null;
   }
 
   /// Parses absent count from summary string
   String? get absentCount {
     final match = RegExp(r'(\d+)\s+absent', caseSensitive: false).firstMatch(summary);
-    return match?.group(1);
+    if (match != null) return match.group(1);
+    if (summary.toLowerCase().contains('absent') && !summary.toLowerCase().contains('0 absent')) {
+      return '1';
+    }
+    return null;
+  }
+
+  /// True if employee has 1+ present marks and 0 absent marks
+  bool get isFullPresent {
+    final p = int.tryParse(presentCount ?? '0') ?? 0;
+    final a = int.tryParse(absentCount ?? '0') ?? 0;
+    return p > 0 && a == 0;
+  }
+
+  /// True if employee has 0 present marks and 1+ absent marks
+  bool get isFullAbsent {
+    final p = int.tryParse(presentCount ?? '0') ?? 0;
+    final a = int.tryParse(absentCount ?? '0') ?? 0;
+    return p == 0 && a > 0;
   }
 
   /// Parses paid holiday info
@@ -81,10 +120,37 @@ class AiEmployeeSummaryItem {
   }
 
   /// Parses paid leave info
+  String? get paidLeaveInfo {
+    final match = RegExp(r'Paid leave:\s*([^;.]+)', caseSensitive: false).firstMatch(summary);
+    return match?.group(1)?.trim();
+  }
+
+  /// Formatted clean summary string for the employee, stripping empty 0h 0m placeholders
+  String get displaySummary {
+    if (summary.trim().isEmpty) {
+      if (isFullPresent) return 'Present';
+      if (isFullAbsent) return 'Absent';
+      return '';
+    }
+    var cleaned = summary.trim();
+    // Clean out zero-duration placeholders
+    cleaned = cleaned.replaceAll(
+      RegExp(r';?\s*Paid holiday:\s*0\s*(hours?|hrs?)?\s*0\s*(minutes?|mins?)?\.?', caseSensitive: false),
+      '',
+    );
+    cleaned = cleaned.replaceAll(
+      RegExp(r';?\s*Paid leave:\s*0\s*(hours?|hrs?)?\s*0\s*(minutes?|mins?)?\.?', caseSensitive: false),
+      '',
+    );
+    cleaned = cleaned.replaceAll(RegExp(r';\s*$'), '').trim();
+    cleaned = cleaned.replaceAll(RegExp(r'^[;,]\s*'), '').trim();
+    return cleaned.isNotEmpty ? cleaned : summary.trim();
+  }
+
   /// Safely resolves full image URL from relative path, filename, or absolute URL.
   String? get resolvedImageUrl {
     if (image == null) return null;
-    var raw = image!.trim();
+    var raw = image!.replaceAll(RegExp(r'[\r\n\s]+'), '');
     if (raw.isEmpty || raw.toLowerCase() == 'null' || raw.toLowerCase() == 'undefined') {
       return null;
     }
@@ -105,11 +171,6 @@ class AiEmployeeSummaryItem {
       return '$base$raw';
     }
     return '${base}UploadFiles/Emp/$raw';
-  }
-
-  String? get paidLeaveInfo {
-    final match = RegExp(r'Paid leave:\s*([^;.]+)', caseSensitive: false).firstMatch(summary);
-    return match?.group(1)?.trim();
   }
 }
 
@@ -144,9 +205,6 @@ class AiTokenUsage {
 }
 
 /// Represents the structured response returned by the AI webhook.
-///
-/// Can represent different action types, such as `CONFIRM_LEAVE_REQUEST`,
-/// employee attendance summaries, standard conversational text, or future HRM workflows.
 class AiChatActionResponse {
   final bool success;
   final String? action;
@@ -250,7 +308,53 @@ class AiChatActionResponse {
         requiresConfirmation;
   }
 
-  /// True if this response contains employee attendance summaries.
+  /// Formatted date range: if start == end (e.g. "16 Nov 2026 to 16 Nov 2026"), returns "16 Nov 2026".
+  /// Otherwise returns "1 Oct 2026 - 31 Oct 2026".
+  String? get formattedDateRange {
+    final raw = dateRange;
+    if (raw == null) return null;
+    final parts = raw.split(RegExp(r'\s+to\s+|\s*-\s*', caseSensitive: false));
+    if (parts.length == 2 && parts[0].trim().toLowerCase() == parts[1].trim().toLowerCase()) {
+      return parts[0].trim();
+    }
+    if (parts.length == 2) {
+      return '${parts[0].trim()} - ${parts[1].trim()}';
+    }
+    return raw;
+  }
+
+  /// Smart card title based on the summary context:
+  /// e.g. "Absent Employees", "Present Employees", or "Attendance Summary"
+  String get cardTitle {
+    if (employees.length == 1 && employees.first.name.trim().isNotEmpty) {
+      if (totalAbsentCount > 0 && totalPresentCount == 0) {
+        return '${employees.first.name} (Absent)';
+      }
+      if (totalPresentCount > 0 && totalAbsentCount == 0) {
+        return '${employees.first.name} (Present)';
+      }
+      return '${employees.first.name} - Summary';
+    }
+    if (totalSummary != null) {
+      final s = totalSummary!.toLowerCase();
+      if (s.contains('absent employee') || s.startsWith('absent')) {
+        return 'Absent Employees';
+      }
+      if (s.contains('present employee') || s.startsWith('present')) {
+        return 'Present Employees';
+      }
+    }
+    if (employees.isNotEmpty) {
+      if (totalAbsentCount > 0 && totalPresentCount == 0) {
+        return 'Absent Employees';
+      }
+      if (totalPresentCount > 0 && totalAbsentCount == 0) {
+        return 'Present Employees';
+      }
+    }
+    return 'Attendance Summary';
+  }
+
   /// Extracts date range from totalSummary if present (e.g. "(1 Oct 2026 to 31 Oct 2026)")
   String? get dateRange {
     if (totalSummary == null) return null;
@@ -265,14 +369,56 @@ class AiChatActionResponse {
     return null;
   }
 
+  /// Total count of present employees / days across all employees in this summary
+  int get totalPresentCount {
+    int total = 0;
+    for (final emp in employees) {
+      final p = int.tryParse(emp.presentCount ?? '');
+      if (p != null) total += p;
+    }
+    return total;
+  }
+
+  /// Total count of absent employees / days across all employees in this summary
+  int get totalAbsentCount {
+    int total = 0;
+    for (final emp in employees) {
+      final a = int.tryParse(emp.absentCount ?? '');
+      if (a != null) total += a;
+    }
+    return total;
+  }
+
+  /// Computed summary string that is always informative, even when API didn't include totalSummary
+  String get computedSummary {
+    if (totalSummary != null && totalSummary!.trim().isNotEmpty) {
+      return totalSummary!.trim();
+    }
+    if (employees.isNotEmpty) {
+      final p = totalPresentCount;
+      final a = totalAbsentCount;
+      if (p > 0 && a == 0) {
+        return 'All ${employees.length} employee${employees.length > 1 ? 's' : ''} are present today.';
+      } else if (p == 0 && a > 0) {
+        return 'All ${employees.length} employee${employees.length > 1 ? 's' : ''} are absent today.';
+      } else if (p > 0 || a > 0) {
+        return '${employees.length} Employees: $p Present, $a Absent';
+      }
+      return 'Found ${employees.length} employee${employees.length > 1 ? 's' : ''}.';
+    }
+    if (message.trim().isNotEmpty) return message.trim();
+    return 'Summary not available.';
+  }
+
+  /// True if this response contains employee attendance summaries.
   bool get hasEmployeeSummaries =>
       employees.isNotEmpty || (totalSummary != null && totalSummary!.trim().isNotEmpty);
 
-  /// Display text for chat bubble: message > totalSummary > default
+  /// Display text for chat bubble: message > totalSummary > computedSummary > default
   String get displayMessage {
     if (message.trim().isNotEmpty) return message;
     if (totalSummary != null && totalSummary!.trim().isNotEmpty) return totalSummary!;
-    if (employees.isNotEmpty) return 'Attendance summary for ${employees.length} employee(s):';
+    if (employees.isNotEmpty) return computedSummary;
     if (success) return 'Request processed successfully.';
     return 'Sorry, I encountered an issue processing your request.';
   }
@@ -303,30 +449,52 @@ class AiChatActionResponse {
       'leaveType': leaveType ?? '',
       'remarks': reason ?? '',
       'reason': reason ?? '',
+      'approveStatus': 'A',
     };
   }
 
   factory AiChatActionResponse.fromJson(dynamic jsonInput) {
     if (jsonInput == null) return const AiChatActionResponse();
 
-    Map<String, dynamic> json;
+    Map<String, dynamic> json = {};
     if (jsonInput is String) {
+      final clean = jsonInput.replaceAll('\uFEFF', '').trim();
+      if (clean.isEmpty) return const AiChatActionResponse();
       try {
-        final decoded = jsonDecode(jsonInput);
-        if (decoded is List && decoded.isNotEmpty && decoded.first is Map) {
-          json = Map<String, dynamic>.from(decoded.first);
-        } else if (decoded is Map) {
-          json = Map<String, dynamic>.from(decoded);
-        } else {
-          return AiChatActionResponse(message: decoded?.toString() ?? jsonInput);
-        }
+        final decoded = jsonDecode(clean);
+        return AiChatActionResponse.fromJson(decoded);
       } catch (_) {
-        return AiChatActionResponse(message: jsonInput);
+        return AiChatActionResponse(message: clean);
       }
-    } else if (jsonInput is List && jsonInput.isNotEmpty && jsonInput.first is Map) {
-      json = Map<String, dynamic>.from(jsonInput.first);
+    } else if (jsonInput is List) {
+      if (jsonInput.isEmpty) return const AiChatActionResponse();
+      // If list of employee maps: [ {"name": "ADITYA", ...}, ... ]
+      if (jsonInput.every((e) => e is Map && (e.containsKey('name') || e.containsKey('employeeName') || e.containsKey('empName')))) {
+        json = {'employees': jsonInput};
+      } else if (jsonInput.first is Map) {
+        final firstMap = Map<String, dynamic>.from(jsonInput.first as Map);
+        if (firstMap.containsKey('employees') || firstMap.containsKey('response') || firstMap.containsKey('message') || firstMap.containsKey('action')) {
+          json = firstMap;
+        } else {
+          json = {'employees': jsonInput};
+        }
+      } else {
+        return AiChatActionResponse(message: jsonInput.join('\n'));
+      }
     } else if (jsonInput is Map) {
       json = Map<String, dynamic>.from(jsonInput);
+      // Unwrap nested wrapper maps like 'data', 'result', 'payload'
+      if (!json.containsKey('employees') && !json.containsKey('action') && !json.containsKey('response') && !json.containsKey('message')) {
+        if (json['data'] is Map) {
+          json = Map<String, dynamic>.from(json['data'] as Map);
+        } else if (json['result'] is Map) {
+          json = Map<String, dynamic>.from(json['result'] as Map);
+        } else if (json['data'] is List) {
+          json = {'employees': json['data']};
+        } else if (json['result'] is List) {
+          json = {'employees': json['result']};
+        }
+      }
     } else {
       return AiChatActionResponse(message: jsonInput.toString());
     }
@@ -374,11 +542,14 @@ class AiChatActionResponse {
       }
     }
 
-    // Parse employees list safely
+    // Parse employees list safely from any standard key
     List<AiEmployeeSummaryItem> parsedEmployees = [];
-    if (json['employees'] is List) {
-      parsedEmployees = (json['employees'] as List)
+    final rawEmployees = json['employees'] ?? json['employeeList'] ?? json['empList'] ?? json['users'];
+    if (rawEmployees is List) {
+      parsedEmployees = rawEmployees
+          .where((e) => e != null)
           .map((e) => AiEmployeeSummaryItem.fromJson(e))
+          .where((e) => e.name.trim().isNotEmpty || e.summary.trim().isNotEmpty)
           .toList();
     }
 
@@ -388,7 +559,32 @@ class AiChatActionResponse {
       parsedTokenUsage = AiTokenUsage.fromJson(json['tokenUsage']);
     }
 
-    final totalSum = json['totalSummary']?.toString();
+    // Determine totalSummary safely, or auto-compute from employee list if missing
+    String? totalSum = json['totalSummary']?.toString() ??
+        json['total_summary']?.toString() ??
+        json['overallSummary']?.toString() ??
+        json['overall_summary']?.toString() ??
+        json['attendanceSummary']?.toString() ??
+        json['summary']?.toString();
+    if ((totalSum == null || totalSum.trim().isEmpty) && parsedEmployees.isNotEmpty) {
+      int p = 0;
+      int a = 0;
+      for (final emp in parsedEmployees) {
+        final pc = int.tryParse(emp.presentCount ?? '');
+        final ac = int.tryParse(emp.absentCount ?? '');
+        if (pc != null) p += pc;
+        if (ac != null) a += ac;
+      }
+      if (p > 0 && a == 0) {
+        totalSum = 'All ${parsedEmployees.length} employee${parsedEmployees.length > 1 ? 's' : ''} are present today.';
+      } else if (p == 0 && a > 0) {
+        totalSum = 'All ${parsedEmployees.length} employee${parsedEmployees.length > 1 ? 's' : ''} are absent today.';
+      } else if (p > 0 || a > 0) {
+        totalSum = '${parsedEmployees.length} Employees: $p Present, $a Absent';
+      } else {
+        totalSum = 'Found ${parsedEmployees.length} employee${parsedEmployees.length > 1 ? 's' : ''}.';
+      }
+    }
 
     // Determine message text from various standard webhook/LLM response keys:
     // 'response', 'message', 'msg', 'text', 'reply', 'content', 'output', 'answer', 'result'
@@ -489,4 +685,3 @@ class AiChatMessage {
     );
   }
 }
-

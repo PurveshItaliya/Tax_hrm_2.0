@@ -4,6 +4,7 @@ import 'package:get/get.dart';
 import 'package:tax_hrm/controllers/main_bottom_bar_controller.dart';
 import 'package:tax_hrm/services/local_cache_service.dart';
 import 'package:tax_hrm/models/top_hrm_model.dart' show HrmTopListReport;
+import 'package:tax_hrm/services/leaderboard_calculation_service.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
@@ -1142,10 +1143,15 @@ class HomeProvider extends ChangeNotifier {
     try {
       final monthStr = selectedMonth.toString().padLeft(2, '0');
       final yearStr = selectedYear.toString();
-      final freshData = await AttendanceApis().getCompanyDataList(
+      var freshData = await AttendanceApis().getCompanyDataList(
         monthStr,
         yearStr,
       );
+
+      if (freshData is List<HrmTopListReport>) {
+        freshData = LeaderboardCalculationService.instance
+            .applyPaidLeaveHours(freshData, selectedMonth, selectedYear);
+      }
 
       bool isSame = false;
       if (_setHrmTopRecord != null &&

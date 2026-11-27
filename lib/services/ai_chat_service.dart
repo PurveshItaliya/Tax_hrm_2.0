@@ -98,7 +98,29 @@ class AiChatService {
       );
 
       if (response.statusCode >= 200 && response.statusCode < 300) {
-        final dynamic decoded = jsonDecode(responseBody);
+        final cleanBody = responseBody.replaceAll('\uFEFF', '').trim();
+        if (cleanBody.isEmpty) {
+          return const AiChatActionResponse(
+            success: true,
+            message: 'I received your request, but the server returned an empty response. Please try again.',
+          );
+        }
+
+        dynamic decoded;
+        try {
+          decoded = jsonDecode(cleanBody);
+        } catch (_) {
+          // Check for HTML error response (e.g. ngrok tunnel 502/504 page)
+          if (cleanBody.startsWith('<') && cleanBody.endsWith('>')) {
+            return const AiChatActionResponse(
+              success: false,
+              message: 'AI assistant service is currently unavailable. Please try again later.',
+            );
+          }
+          // Plain text response from LLM / Webhook
+          decoded = cleanBody;
+        }
+
         return AiChatActionResponse.fromJson(decoded);
       } else {
         return AiChatActionResponse(

@@ -26,12 +26,22 @@ class _AiChatScreenState extends State<AiChatScreen> {
   @override
   void initState() {
     super.initState();
-    // Register controller if not already present
+    // Register controller if not already present, or sync session if reused
     if (Get.isRegistered<AiChatController>()) {
       controller = Get.find<AiChatController>();
+      controller.syncRoleAndSession();
     } else {
       controller = Get.put(AiChatController());
     }
+  }
+
+  @override
+  void dispose() {
+    // Clean up controller on screen exit to prevent stale state across role/user changes
+    if (Get.isRegistered<AiChatController>()) {
+      Get.delete<AiChatController>();
+    }
+    super.dispose();
   }
 
   @override
@@ -57,8 +67,8 @@ class _AiChatScreenState extends State<AiChatScreen> {
                       controller: controller.scrollController,
                       physics: const BouncingScrollPhysics(),
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 14,
+                        horizontal: 12,
+                        vertical: 10,
                       ),
                       itemCount: controller.messages.length +
                           (controller.isLoading.value ? 1 : 0),
@@ -85,7 +95,20 @@ class _AiChatScreenState extends State<AiChatScreen> {
                           onEdit: () => message.actionResponse != null
                               ? controller.handleEdit(context, message.actionResponse!)
                               : null,
+                          onEditWithDetails: (leaveType, reason) {
+                            if (message.actionResponse != null) {
+                              var act = message.actionResponse!;
+                              if (leaveType != null && leaveType.isNotEmpty) {
+                                act = act.copyWith(leaveType: leaveType);
+                              }
+                              if (reason != null && reason.isNotEmpty) {
+                                act = act.copyWith(reason: reason);
+                              }
+                              controller.handleEdit(context, act);
+                            }
+                          },
                           onQuickSelect: controller.handleQuickSelect,
+                          onEditUserMessage: controller.editUserMessage,
                         );
                       },
                     );
@@ -96,22 +119,98 @@ class _AiChatScreenState extends State<AiChatScreen> {
                 Obx(() {
                   if (controller.isLoading.value) return const SizedBox.shrink();
                   return AiQuickSuggestions(
+                    key: const ValueKey('ai_quick_suggestions_widget'),
                     suggestions: controller.quickHints,
                     isAdmin: controller.isAdmin.value,
                     employeeNames: controller.employeeNames,
+                    activeEmployees: controller.activeEmployees,
                     selectedEmployee: controller.selectedEmployeeFilter.value,
                     onSelectEmployee: controller.selectEmployeeFilter,
                     onSelect: (prompt) => controller.sendMessage(prompt),
                   );
                 }),
 
-                // ── 3. Pinned Bottom Input Bar ────────────────────
+                // ── 3. Editing Message Indicator Banner ───────────
+                Obx(() {
+                  if (controller.editingMessageText.value.isEmpty) {
+                    return const SizedBox.shrink();
+                  }
+                  return Container(
+                    margin: const EdgeInsets.symmetric(horizontal: 10),
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: isDark ? const Color(0xFF242426) : const Color(0xFFEFF6FF),
+                      borderRadius: const BorderRadius.only(
+                        topLeft: Radius.circular(12),
+                        topRight: Radius.circular(12),
+                      ),
+                      border: Border.all(
+                        color: isDark ? const Color(0xFF38383A) : const Color(0xFFBFDBFE),
+                        width: 1,
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.edit_note_rounded,
+                          size: 20,
+                          color: ColorConst.themeColor,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                'Editing message',
+                                style: TextStyle(
+                                  fontFamily: fontInterSemiBoldString,
+                                  fontSize: 11,
+                                  color: ColorConst.themeColor,
+                                ),
+                              ),
+                              Text(
+                                controller.editingMessageText.value,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontFamily: fontInterRegularString,
+                                  fontSize: 12,
+                                  color: ColorConst.textgrey,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        InkWell(
+                          onTap: controller.cancelEditUserMessage,
+                          borderRadius: BorderRadius.circular(14),
+                          child: Container(
+                            padding: const EdgeInsets.all(4),
+                            decoration: BoxDecoration(
+                              color: isDark ? const Color(0xFF38383A) : const Color(0xFFE2E8F0),
+                              shape: BoxShape.circle,
+                            ),
+                            child: Icon(
+                              Icons.close_rounded,
+                              size: 14,
+                              color: ColorConst.textgrey,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                }),
+
+                // ── 4. Pinned Bottom Input Bar ────────────────────
                 Obx(() {
                   final hint = controller.isAdmin.value
                       ? (controller.selectedEmployeeFilter.value.isNotEmpty
-                          ? 'Ask AI for ${controller.selectedEmployeeFilter.value} (e.g. Apply leave tomorrow)...'
-                          : 'Ask AI for any employee (e.g. Apply leave for Rahul today)...')
-                      : 'Ask AI or apply leave (e.g. add today second half leave)...';
+                          ? 'Ask AI for ${controller.selectedEmployeeFilter.value}...'
+                          : 'Ask AI for attendance or summary...')
+                      : 'Ask AI or apply leave...';
 
                   return AiChatInput(
                     controller: controller.textController,
@@ -236,75 +335,6 @@ class _AiChatScreenState extends State<AiChatScreen> {
                 ],
               ),
             ],
-          ),
-        ],
-      ),
-      actions: [
-        IconButton(
-          tooltip: 'Clear Chat',
-          icon: Icon(
-            Icons.delete_outline_rounded,
-            size: 22,
-            color: ColorConst.textgrey,
-          ),
-          onPressed: () {
-            _showClearDialog(context);
-          },
-        ),
-      ],
-    );
-  }
-
-  void _showClearDialog(BuildContext context) {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: Text(
-          'Clear Conversation?',
-          style: TextStyle(
-            fontFamily: fontInterBoldString,
-            fontSize: 16,
-          ),
-        ),
-        content: Text(
-          'Are you sure you want to clear the active conversation?',
-          style: TextStyle(
-            fontFamily: fontInterRegularString,
-            fontSize: 13,
-            color: ColorConst.textgrey,
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text(
-              'Cancel',
-              style: TextStyle(
-                fontFamily: fontInterMediumString,
-                color: ColorConst.textgrey,
-              ),
-            ),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFFDC2626),
-              elevation: 0,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(8),
-              ),
-            ),
-            onPressed: () {
-              Navigator.pop(ctx);
-              controller.clearChat();
-            },
-            child: Text(
-              'Clear',
-              style: TextStyle(
-                fontFamily: fontInterSemiBoldString,
-                color: Colors.white,
-              ),
-            ),
           ),
         ],
       ),

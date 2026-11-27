@@ -153,7 +153,12 @@ class LeaveUserProvider extends ChangeNotifier {
       );
       await loadLeaveTypes();
       await loadUserLeaves();
-      if (curentUser['Role'] == 'Admin') {
+      final bool isAdmin = curentUser is Map &&
+          (curentUser['Role']?.toString().toLowerCase() == 'admin' ||
+              curentUser['Role']?.toString().toLowerCase() == 'sub-admin' ||
+              curentUser['role']?.toString().toLowerCase() == 'admin' ||
+              curentUser['role']?.toString().toLowerCase() == 'sub-admin');
+      if (isAdmin || curentUser['Role'] == 'Admin') {
         await empProvider.getAllEmployesData();
       }
       if (isEdit && leaveData != null) {
@@ -202,6 +207,101 @@ class LeaveUserProvider extends ChangeNotifier {
     txtLeaveStartDate.text = DateFormat('dd-MM-yyyy').format(selectedFromDate);
     txtLeaveEndDate.text = DateFormat('dd-MM-yyyy').format(selectedToDate);
     txtReason.text = reasonVal ?? '';
+
+    // ==================== EMPLOYEE RESOLUTION (Admin Side) ====================
+    final empIdVal = _parseInt(getValue('empId', 'employeeId'));
+    final empNameVal = getValue('employeeName', 'empName')?.toString().trim();
+    final rawEmployee = (leaveData is Map) ? leaveData['employee'] : null;
+
+    selectedEmployee = null;
+
+    final List<Employeelists> candidateEmployees = [];
+    if (empProvider != null) {
+      if (empProvider.emplists is List<Employeelists>) {
+        candidateEmployees.addAll(empProvider.emplists as List<Employeelists>);
+      }
+      if (empProvider.allemployes is List<Employeelists>) {
+        for (var e in (empProvider.allemployes as List<Employeelists>)) {
+          if (!candidateEmployees.any((c) => c.id == e.id)) {
+            candidateEmployees.add(e);
+          }
+        }
+      }
+    }
+
+    // 1. Match by ID
+    if (empIdVal != null && empIdVal > 0) {
+      for (var e in candidateEmployees) {
+        if (e.id == empIdVal) {
+          selectedEmployee = e;
+          break;
+        }
+      }
+    }
+
+    // 2. Match by Employee Name if not found
+    if (selectedEmployee == null && empNameVal != null && empNameVal.isNotEmpty) {
+      final target = empNameVal.toLowerCase();
+
+      // Exact full name or first name match
+      for (var e in candidateEmployees) {
+        final first = (e.firstName ?? '').trim().toLowerCase();
+        final last = (e.lastName ?? '').trim().toLowerCase();
+        final full = '$first $last'.trim();
+        if (full == target || first == target) {
+          selectedEmployee = e;
+          break;
+        }
+      }
+
+      // Partial / contains match
+      if (selectedEmployee == null) {
+        for (var e in candidateEmployees) {
+          final first = (e.firstName ?? '').trim().toLowerCase();
+          final last = (e.lastName ?? '').trim().toLowerCase();
+          final full = '$first $last'.trim();
+          if (full.contains(target) || (target.length >= 3 && target.contains(full))) {
+            selectedEmployee = e;
+            break;
+          }
+        }
+      }
+    }
+
+    // 3. Fallback to raw passed employee object if provided
+    if (selectedEmployee == null && rawEmployee is Employeelists) {
+      selectedEmployee = rawEmployee;
+    }
+
+    // Ensure matched employee is present in empProvider.emplists for dropdown display
+    if (selectedEmployee != null) {
+      editingLeaveEmpId = selectedEmployee!.id;
+      if (empProvider != null && empProvider.emplists is List<Employeelists>) {
+        final list = empProvider.emplists as List<Employeelists>;
+        if (!list.any((e) => e.id == selectedEmployee!.id)) {
+          list.add(selectedEmployee!);
+        }
+      }
+    }
+
+    // Set status (default to Approved for Admin)
+    final approveStatus = getValue('approveStatus')?.toString();
+    if (approveStatus != null && approveStatus.isNotEmpty) {
+      for (var j in leaveStatusList) {
+        if (j.keys == approveStatus || j.values.toLowerCase() == approveStatus.toLowerCase()) {
+          selectedLeaveStatusName = j.values;
+          break;
+        }
+      }
+    }
+    if (selectedLeaveStatusName == null &&
+        curentUser is Map &&
+        (curentUser['Role']?.toString().toLowerCase() == 'admin' ||
+            curentUser['Role']?.toString().toLowerCase() == 'sub-admin' ||
+            curentUser['role']?.toString().toLowerCase() == 'admin' ||
+            curentUser['role']?.toString().toLowerCase() == 'sub-admin')) {
+      selectedLeaveStatusName = 'Approved';
+    }
 
     // Set leave duration / day type (Full Day / First Half / Second Half)
     final dtLower = (dayTypeVal ?? '').toLowerCase();

@@ -195,6 +195,122 @@ void main() {
       expect(response.dateRange, "1 Oct 2026 to 31 Oct 2026");
     });
 
+    test('AiChatActionResponse handles user daily attendance query with missing totalSummary', () {
+      final json = {
+        "employees": [
+          {
+            "name": "ADITYA MAKWANA",
+            "image": null,
+            "summary": "1 present, 0 absent; Paid holiday: 0 hours 0 minutes; Paid leave: 0 hours 0 minutes."
+          },
+          {
+            "name": "AJAY BHARTI",
+            "image": null,
+            "summary": "1 present, 0 absent; Paid holiday: 0 hours 0 minutes; Paid leave: 0 hours 0 minutes."
+          },
+          {
+            "name": "ARPIT RAJAI",
+            "image": null,
+            "summary": "0 present, 1 absent; Paid holiday: 0 hours 0 minutes; Paid leave: 0 hours 0 minutes."
+          },
+          {
+            "name": "BHADRESH GOHIL",
+            "image": null,
+            "summary": "1 present, 0 absent; Paid holiday: 0 hours 0 minutes; Paid leave: 0 hours 0 minutes."
+          }
+        ]
+      };
+
+      final response = AiChatActionResponse.fromJson(json);
+
+      expect(response.success, true);
+      expect(response.employees.length, 4);
+      expect(response.totalPresentCount, 3);
+      expect(response.totalAbsentCount, 1);
+      expect(response.computedSummary, "4 Employees: 3 Present, 1 Absent");
+      expect(response.totalSummary, "4 Employees: 3 Present, 1 Absent");
+      expect(response.displayMessage, "4 Employees: 3 Present, 1 Absent");
+
+      // Employee item checks
+      expect(response.employees[0].name, "ADITYA MAKWANA");
+      expect(response.employees[0].isFullPresent, true);
+      expect(response.employees[0].isFullAbsent, false);
+
+      expect(response.employees[2].name, "ARPIT RAJAI");
+      expect(response.employees[2].isFullPresent, false);
+      expect(response.employees[2].isFullAbsent, true);
+    });
+
+    test('AiChatActionResponse parses root List of employee objects', () {
+      final rootList = [
+        {
+          "name": "ADITYA MAKWANA",
+          "summary": "1 present, 0 absent"
+        },
+        {
+          "name": "AJAY BHARTI",
+          "summary": "1 present, 0 absent"
+        }
+      ];
+
+      final response = AiChatActionResponse.fromJson(rootList);
+
+      expect(response.success, true);
+      expect(response.employees.length, 2);
+      expect(response.totalPresentCount, 2);
+      expect(response.totalAbsentCount, 0);
+      expect(response.computedSummary, "All 2 employees are present today.");
+    });
+
+    test('AiChatActionResponse parses empty or whitespace string without exception', () {
+      final emptyResponse = AiChatActionResponse.fromJson("");
+      expect(emptyResponse.success, true);
+      expect(emptyResponse.employees.isEmpty, true);
+
+      final whitespaceResponse = AiChatActionResponse.fromJson("   ");
+      expect(whitespaceResponse.success, true);
+      expect(whitespaceResponse.employees.isEmpty, true);
+    });
+
+    test('AiChatActionResponse parses response nested inside data object', () {
+      final nestedJson = {
+        "data": {
+          "employees": [
+            {
+              "name": "BHADRESH GOHIL",
+              "summary": "1 present, 0 absent"
+            }
+          ]
+        }
+      };
+
+      final response = AiChatActionResponse.fromJson(nestedJson);
+      expect(response.success, true);
+      expect(response.employees.length, 1);
+      expect(response.employees.first.name, "BHADRESH GOHIL");
+      expect(response.computedSummary, "All 1 employee are present today.");
+    });
+
+    test('AiChatActionResponse parses user absent query with single day date range', () {
+      final json = {
+        "totalSummary": "Absent Employees (16 Nov 2026 to 16 Nov 2026) | Total Employees: 18.",
+        "employees": List.generate(
+          18,
+          (i) => {
+            "name": "EMP $i",
+            "summary": "0 present, 1 absent",
+          },
+        ),
+      };
+
+      final response = AiChatActionResponse.fromJson(json);
+      expect(response.cardTitle, "Absent Employees");
+      expect(response.dateRange, "16 Nov 2026 to 16 Nov 2026");
+      expect(response.formattedDateRange, "16 Nov 2026");
+      expect(response.totalAbsentCount, 18);
+      expect(response.totalPresentCount, 0);
+    });
+
     test('AiChatActionResponse parses array containing response object', () {
       final listJson = [
         {"response": "Response from list"}

@@ -31,6 +31,7 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:tax_hrm/models/fixeddat.dart';
 import 'package:tax_hrm/models/company/getallcompany.dart';
+import 'package:tax_hrm/repositories/ai_chat_repository.dart';
 import 'package:tax_hrm/utils/background_logger.dart';
 
 // --- DUMMY FIREBASE HANDLER TO PREVENT CRASH FROM OLD CACHE ---
@@ -61,6 +62,7 @@ bool androidWidgetLaunch = false;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  AiChatRepository.clearAllSessionCache(); // Ensure AI chat starts with fresh single session on every app launch
   if (defaultTargetPlatform == TargetPlatform.iOS) {
     try {
       await const MethodChannel('native_liquid_glass_bar/cleanup').invokeMethod('cleanup');
@@ -239,18 +241,18 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
               primaryColor: const Color(0xff1864EC),
             ),
             supportedLocales: const [
-              Locale('en', ''), // English
-              Locale('hi', ''), // Hindi
-              Locale('gu', ''), // Gujarati
-              Locale('mr', ''), // Marathi
-              Locale('bn', ''), // Bengali
-              Locale('ta', ''), // Tamil
-              Locale('te', ''), // Telugu
-              Locale('kn', ''), // Kannada
-              Locale('ml', ''), // Malayalam
-              Locale('pa', ''), // Punjabi
-              Locale('or', ''), // Odia
-              Locale('as', ''), // Assamese
+              Locale('en',''), // English
+              Locale('hi',''), // Hindi
+              Locale('gu',''), // Gujarati
+              Locale('mr',''), // Marathi
+              Locale('bn',''), // Bengali
+              Locale('ta',''), // Tamil
+              Locale('te',''), // Telugu
+              Locale('kn',''), // Kannada
+              Locale('ml',''), // Malayalam
+              Locale('pa',''), // Punjabi
+              Locale('or',''), // Odia
+              Locale('as',''), // Assamese
             ],
             localizationsDelegates: const [
               GlobalMaterialLocalizations.delegate,

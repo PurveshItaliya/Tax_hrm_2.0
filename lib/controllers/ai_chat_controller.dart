@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:tax_hrm/models/ai_chat_models.dart';
+import 'package:tax_hrm/models/employes/getemployes.dart';
 import 'package:tax_hrm/models/fixeddat.dart';
 import 'package:tax_hrm/page/leave/applyleavepage.dart';
 import 'package:tax_hrm/repositories/ai_chat_repository.dart';
@@ -30,13 +31,17 @@ class AiChatController extends GetxController {
   // ── Admin & Hints Observables ─────────────────────────────
   final RxBool isAdmin = false.obs;
   final RxList<String> employeeNames = <String>[].obs;
+  final RxList<Employeelists> activeEmployees = <Employeelists>[].obs;
   final RxString selectedEmployeeFilter = ''.obs;
   final RxList<String> quickHints = <String>[].obs;
+  final RxString editingMessageText = ''.obs;
 
   // ── Form & Scroll Controllers ─────────────────────────────
   late final TextEditingController textController;
   late final ScrollController scrollController;
   late final FocusNode focusNode;
+
+  String _activeSessionKey = '';
 
   @override
   void onInit() {
@@ -47,104 +52,156 @@ class AiChatController extends GetxController {
 
     textController.addListener(_onTextChanged);
 
+    syncRoleAndSession();
+  }
+
+  /// Syncs role (Admin vs Employee), detects role or user switches, and resets or loads session
+  void syncRoleAndSession({bool force = false}) {
+    final currentKey = AiChatRepository.getCurrentSessionKey();
     final role = (curentUser is Map && curentUser['Role'] != null)
         ? curentUser['Role'].toString().trim().toLowerCase()
         : (curentUser is Map && curentUser['role'] != null)
             ? curentUser['role'].toString().trim().toLowerCase()
             : '';
-    isAdmin.value = role == 'admin' || role == 'sub-admin';
+    final currentIsAdmin = role == 'admin' || role == 'sub-admin';
 
-    // Instant UI (Rule 2): Load cached conversation & hints from repository
-    loadHints();
-    _loadInitialMessages();
-    loadCompanyLeaveTypes();
+    // If session or role changed, or if forced, reset state cleanly
+    if (force || _activeSessionKey != currentKey || isAdmin.value != currentIsAdmin) {
+      debugPrint('[AI_CHAT_CONTROLLER] Session sync: $_activeSessionKey -> $currentKey (isAdmin: $currentIsAdmin)');
+      _activeSessionKey = currentKey;
+      isAdmin.value = currentIsAdmin;
+      selectedEmployeeFilter.value = '';
+      editingMessageText.value = '';
+      activeEmployees.clear();
+      employeeNames.clear();
+      messages.clear();
+
+      loadHints();
+      _loadInitialMessages();
+      loadCompanyLeaveTypes();
+    }
+  }
+
+  /// Sets the message to edit in the bottom text box and focuses the keyboard
+  void editUserMessage(String text) {
+    editingMessageText.value = text;
+    textController.text = text;
+    textController.selection = TextSelection.fromPosition(
+      TextPosition(offset: text.length),
+    );
+    hasInputText.value = text.trim().isNotEmpty;
+    focusNode.requestFocus();
+  }
+
+  /// Cancels message editing
+  void cancelEditUserMessage() {
+    editingMessageText.value = '';
+    textController.clear();
+    hasInputText.value = false;
   }
 
   /// Prepares quick suggestions / hints according to role (Admin vs Employee).
-  void loadHints() {
+  Future<void> loadHints() async {
     if (!isAdmin.value) {
-      quickHints.assignAll([
-        'add today second half leave',
-        'Apply casual leave for tomorrow',
-        'Sick leave for 2 days',
-        'First half leave on Friday',
-        'Check my leave balance',
-        'My attendance this month',
-      ]);
+      activeEmployees.clear();
+      employeeNames.clear();
+      selectedEmployeeFilter.value = '';
+      _generateHints();
       return;
     }
 
-    // Admin Mode: Instant Level 1 Memory Cache (Rule 2 & 3)
-    final inMemoryNames = allManinEmplyeList
-        .map((e) => (e.firstName ?? '').trim())
-        .where((n) => n.isNotEmpty)
-        .toSet()
-        .toList();
+    // Admin Mode: Load active employees for current company
+    final int currentCompanyId = (selectedcurentcompany?.companyId != null &&
+            selectedcurentcompany!.companyId! > 0)
+        ? selectedcurentcompany!.companyId!
+        : (curentUser is Map && curentUser['CompanyId'] != null)
+            ? int.tryParse(curentUser['CompanyId'].toString()) ?? 0
+            : 0;
 
-    if (inMemoryNames.isNotEmpty) {
-      employeeNames.assignAll(inMemoryNames);
-      _generateAdminHints(inMemoryNames);
-    } else {
-      // Instant default user names for <100ms display
-      final fallbackNames = ['Rahul', 'Priya', 'Amit', 'Sneha', 'Karan'];
-      employeeNames.assignAll(fallbackNames);
-      _generateAdminHints(fallbackNames);
+    // Filter memory cache strictly by active status and current company
+    final inMemoryActive = allManinEmplyeList.where((emp) {
+      if (emp.isActive == false) return false;
+      if (emp.flag != null && emp.flag!.trim().toUpperCase() == 'D') return false;
+      if (currentCompanyId > 0 && emp.companyId != null && emp.companyId! > 0) {
+        if (emp.companyId != currentCompanyId) return false;
+      }
+      return '${emp.firstName ?? ''} ${emp.lastName ?? ''}'.trim().isNotEmpty;
+    }).toList();
+
+    if (inMemoryActive.isNotEmpty) {
+      activeEmployees.assignAll(inMemoryActive);
+      final names = inMemoryActive
+          .map((e) => '${e.firstName ?? ''} ${e.lastName ?? ''}'.trim())
+          .toSet()
+          .toList()
+        ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+      employeeNames.assignAll(names);
     }
 
-    // Background silent refresh (Rule 2 & 3)
+    _generateHints();
     _refreshEmployeeNamesInBackground();
   }
 
   Future<void> _refreshEmployeeNamesInBackground() async {
+    if (!isAdmin.value) return;
     try {
-      final names = await _repository.getEmployeeNames();
-      if (names.isNotEmpty) {
+      final list = await _repository.getCompanyEmployees();
+      if (list.isNotEmpty && isAdmin.value) {
+        activeEmployees.assignAll(list);
+        final names = list
+            .map((e) => '${e.firstName ?? ''} ${e.lastName ?? ''}'.trim())
+            .where((n) => n.isNotEmpty)
+            .toSet()
+            .toList()
+          ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
         employeeNames.assignAll(names);
-        _generateAdminHints(names);
       }
     } catch (e) {
       debugPrint('[AI_CHAT_CONTROLLER] Error refreshing employee names: $e');
     }
   }
 
-  void _generateAdminHints(List<String> names) {
-    if (names.isEmpty) return;
-
-    if (selectedEmployeeFilter.value.isNotEmpty) {
-      final name = selectedEmployeeFilter.value;
+  void _generateHints() {
+    if (!isAdmin.value) {
+      // ── Scenario C: Regular Employee (Self-Service) ───────────────
       quickHints.assignAll([
-        'Add today second half leave for $name',
-        'Apply casual leave for $name tomorrow',
-        'Sick leave for $name for 2 days',
-        'First half leave for $name on Friday',
-        'Check attendance of $name today',
-        'Show leave balance for $name',
-        'Is $name present today?',
+        'add today second half leave',
+        'Apply casual leave for tomorrow',
+        'Check my leave balance',
+        'My attendance this month',
       ]);
       return;
     }
 
-    // Distribute different user names across diverse hints for admin
-    final n = names.length;
-    quickHints.assignAll([
-      'Add today second half leave for ${names[0]}',
-      'Apply casual leave for ${names[1 % n]} tomorrow',
-      'Sick leave for ${names[2 % n]} for 2 days',
-      'Check attendance of ${names[3 % n]} today',
-      'First half leave for ${names[4 % n]} on Friday',
-      'Show leave balance for ${names[0]}',
-      'Is ${names[1 % n]} present today?',
-      if (n > 2) 'Add full day leave for ${names[2 % n]} today',
-    ]);
+    if (selectedEmployeeFilter.value.isNotEmpty) {
+      // ── Scenario B: Admin with Specific Employee Selected ────────
+      final name = selectedEmployeeFilter.value;
+      quickHints.assignAll([
+        'Apply casual leave for $name tomorrow',
+        'Sick leave for $name for 1 day',
+        '$name attendance this month',
+        'Check $name leave balance',
+      ]);
+    } else {
+      // ── Scenario A: Admin with "All" Selected (Company Wide) ──────
+      // Note: Do NOT show "Apply leave" here because leave is applied only for a specific employee!
+      quickHints.assignAll([
+        "Today's Attendance Summary",
+        "Today's Present Employees",
+        "Today's Absent Employees",
+        "Check Pending Leave Requests",
+        "Who is on leave today?",
+      ]);
+    }
   }
 
   void selectEmployeeFilter(String employeeName) {
-    if (selectedEmployeeFilter.value == employeeName) {
+    if (selectedEmployeeFilter.value.toLowerCase() == employeeName.toLowerCase()) {
       selectedEmployeeFilter.value = '';
     } else {
       selectedEmployeeFilter.value = employeeName;
     }
-    _generateAdminHints(employeeNames);
+    _generateHints();
   }
 
   /// Loads company leave types from HRM master list
@@ -189,11 +246,9 @@ class AiChatController extends GetxController {
           ? rawUserName.toString().trim()
           : 'there';
 
-      final sampleName = employeeNames.isNotEmpty ? employeeNames.first : 'Rahul';
-
       final welcomeText = isAdmin.value
-          ? 'Hello $userName! 👋 (Admin Mode)\nI am your TAX HRM AI Assistant. You can apply leaves for employees, check employee attendance, or manage team requests.\n\nTry saying: "Apply casual leave for $sampleName tomorrow"'
-          : 'Hello $userName! 👋\nI am your TAX HRM AI Assistant. You can ask me to apply for leaves, check attendance, or inquire about company policies.\n\nTry saying: "add today second half leave"';
+          ? 'Hello $userName! 👋 (Admin Mode)\nI am your TAX HRM AI Assistant. You can check attendance summaries, present/absent employee lists, or select an employee from above to apply leave.\n\nTry tapping: "Today\'s Attendance Summary"'
+          : 'Hello $userName! 👋\nI am your TAX HRM AI Assistant. You can ask me to apply for leaves, check attendance, or check your leave balance.\n\nTry saying: "add today second half leave"';
 
       final welcomeMsg = AiChatMessage(
         id: 'welcome_1',
@@ -211,6 +266,7 @@ class AiChatController extends GetxController {
     final textToSend = (customText ?? textController.text).trim();
     if (textToSend.isEmpty || isLoading.value) return;
 
+    editingMessageText.value = '';
     if (customText == null) {
       textController.clear();
       hasInputText.value = false;
@@ -239,6 +295,9 @@ class AiChatController extends GetxController {
         }
       }
     }
+    if (detectedEmployee == null && selectedEmployeeFilter.value.isNotEmpty) {
+      detectedEmployee = selectedEmployeeFilter.value;
+    }
 
     // 2. Trigger loading & call API via Repository
     isLoading.value = true;
@@ -249,6 +308,24 @@ class AiChatController extends GetxController {
       if (detectedEmployee != null &&
           (response.employeeName == null || response.employeeName!.isEmpty)) {
         finalResponse = response.copyWith(employeeName: detectedEmployee);
+      }
+
+      // Also ensure empId is resolved if employeeName is present
+      if (finalResponse.employeeName != null && finalResponse.employeeName!.trim().isNotEmpty) {
+        if (finalResponse.empId == null || finalResponse.empId == 0) {
+          final target = finalResponse.employeeName!.trim().toLowerCase();
+          for (final emp in activeEmployees) {
+            final first = (emp.firstName ?? '').trim().toLowerCase();
+            final last = (emp.lastName ?? '').trim().toLowerCase();
+            final full = '$first $last'.trim();
+            if (full == target || first == target || full.contains(target)) {
+              if (emp.id != null && emp.id! > 0) {
+                finalResponse = finalResponse.copyWith(empId: emp.id);
+                break;
+              }
+            }
+          }
+        }
       }
 
       final botMessage = AiChatMessage(
@@ -376,7 +453,47 @@ class AiChatController extends GetxController {
 
   /// Handles "Edit" action: Navigates to ApplyLeavePage with all pre-filled fields.
   void handleEdit(BuildContext context, AiChatActionResponse action) {
+    String? empName = action.employeeName;
+    if ((empName == null || empName.trim().isEmpty) && selectedEmployeeFilter.value.isNotEmpty) {
+      empName = selectedEmployeeFilter.value;
+    }
+
+    int? empId = action.empId;
+    Employeelists? matchedEmployee;
+
+    if (activeEmployees.isNotEmpty) {
+      if (empId != null && empId > 0) {
+        try {
+          matchedEmployee = activeEmployees.firstWhere((e) => e.id == empId);
+        } catch (_) {}
+      }
+      if (matchedEmployee == null && empName != null && empName.trim().isNotEmpty) {
+        final target = empName.trim().toLowerCase();
+        for (final emp in activeEmployees) {
+          final first = (emp.firstName ?? '').trim().toLowerCase();
+          final last = (emp.lastName ?? '').trim().toLowerCase();
+          final full = '$first $last'.trim();
+          if (full == target || first == target || full.contains(target)) {
+            matchedEmployee = emp;
+            empId ??= emp.id;
+            break;
+          }
+        }
+      }
+    }
+
     final leaveDataMap = action.toLeaveDataMap();
+    if (matchedEmployee != null) {
+      leaveDataMap['employee'] = matchedEmployee;
+      leaveDataMap['empId'] = matchedEmployee.id;
+      leaveDataMap['employeeName'] =
+          '${matchedEmployee.firstName ?? ''} ${matchedEmployee.lastName ?? ''}'.trim();
+    } else {
+      if (empId != null && empId > 0) leaveDataMap['empId'] = empId;
+      if (empName != null && empName.trim().isNotEmpty) {
+        leaveDataMap['employeeName'] = empName;
+      }
+    }
 
     nextScreen(
       context,

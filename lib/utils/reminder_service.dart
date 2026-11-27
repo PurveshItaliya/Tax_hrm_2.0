@@ -5,12 +5,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/data/latest_all.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
 import 'package:tax_hrm/api/holidayapi.dart';
+import 'package:tax_hrm/api/leaveapi.dart';
 import 'package:tax_hrm/models/Holidays/getholiday.dart';
+import 'package:tax_hrm/models/company/getallcompany.dart';
 import 'package:tax_hrm/models/leavetype/getuserList.dart';
 import 'package:tax_hrm/models/fixeddat.dart';
 import 'package:tax_hrm/services/fcm_token_service.dart';
-import 'package:tax_hrm/api/employeapi.dart';
-import 'package:tax_hrm/models/employes/getemployes.dart';
+import 'package:tax_hrm/services/local_cache_service.dart';
 import 'package:tax_hrm/services/notifications/notification_logger_service.dart';
 import 'package:tax_hrm/services/notifications/notification_storage_service.dart';
 
@@ -18,6 +19,8 @@ import 'package:tax_hrm/services/notifications/notification_storage_service.dart
 class ReminderNotificationService {
   static final FlutterLocalNotificationsPlugin notificationsPlugin =
       FlutterLocalNotificationsPlugin();
+
+  static final List<int> _lastScheduledReminderIds = [];
 
   static Future<void> initialize() async {
     NotificationLoggerService.permission('Initializing ReminderNotificationService & Timezones...');
@@ -94,40 +97,118 @@ class ReminderNotificationService {
     }
   }
 
-  // static Future<void> updateHolidaysAndLeaves() async {
-  //   final prefs = await SharedPreferences.getInstance();
-  //   final userId = curentUser?['Id'];
-  //   if (userId == null) return;
+  /// Fetches latest holidays and user leaves from API and caches them in local storage.
+  static Future<void> updateHolidaysAndLeaves({List<GetHolidayViews>? existingHolidays}) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
 
-  //   // Fetch holidays
-  //   try {
-  //     final holidays = await HolidayAPIS().getHolidays();
-  //     if (holidays is List && holidays.isNotEmpty) {
-  //       final jsonStr = jsonEncode(holidays.map((h) => h.toJson()).toList());
-  //       await prefs.setString('local_holidays_json_$userId', jsonStr);
-  //     }
-  //   } catch (e) { /* ignored */ }
+      if (curentUser == null) {
+        final userStr = prefs.getString('data') ?? '';
+        if (userStr.isNotEmpty) {
+          try {
+            curentUser = jsonDecode(userStr);
+          } catch (_) {}
+        }
+      }
 
-  //   // Fetch leaves
-  //   try {
-  //     final leaves = await LeaveApiService().userLeaveList();
-  //     if (leaves is List && leaves.isNotEmpty) {
-  //       final jsonStr = jsonEncode(leaves.map((l) => l.toJson()).toList());
-  //       await prefs.setString('local_leaves_json_$userId', jsonStr);
-  //     }
-  //   } catch (e) { /* ignored */ }
-  // }
+      if (selectedcurentcompany == null) {
+        final compStr = prefs.getString('companysave') ?? '';
+        if (compStr.isNotEmpty) {
+          try {
+            selectedcurentcompany = GetCompanyData.fromJson(jsonDecode(compStr));
+          } catch (_) {}
+        }
+      }
+
+      final userId = curentUser?['Id'];
+      if (userId == null) return;
+
+      // 1. Fetch & persist holidays
+      try {
+        List<GetHolidayViews> holidaysList = existingHolidays ?? [];
+        if (holidaysList.isEmpty && selectedcurentcompany != null) {
+          NotificationLoggerService.apiFetch('Calling GetHolidayList API for reminders...');
+          final res = await HolidayAPIS().getHolidays();
+          if (res is List<GetHolidayViews>) {
+            holidaysList = res;
+          } else if (res is List) {
+            holidaysList = res
+                .map((h) => h is GetHolidayViews ? h : GetHolidayViews.fromJson(Map<String, dynamic>.from(h)))
+                .toList();
+          }
+        }
+
+        if (holidaysList.isNotEmpty) {
+          final jsonStr = jsonEncode(holidaysList.map((h) => h.toJson()).toList());
+          await prefs.setString('local_holidays_json_$userId', jsonStr);
+          NotificationLoggerService.apiFetch('Stored ${holidaysList.length} holidays for user $userId.');
+        }
+      } catch (e) {
+        NotificationLoggerService.error('Error in updateHolidaysAndLeaves fetching holidays: $e');
+      }
+
+      // 2. Fetch & persist leaves
+      try {
+        if (selectedcurentcompany != null) {
+          NotificationLoggerService.apiFetch('Calling userLeaveList API for reminders...');
+          final res = await LeaveApiService().userLeaveList();
+          List<LeaveListData> leavesList = [];
+          if (res is List<LeaveListData>) {
+            leavesList = res;
+          } else if (res is List) {
+            leavesList = res
+                .map((l) => l is LeaveListData ? l : LeaveListData.fromJson(Map<String, dynamic>.from(l)))
+                .toList();
+          }
+
+          final jsonStr = jsonEncode(leavesList.map((l) => l.toJson()).toList());
+          await prefs.setString('local_leaves_json_$userId', jsonStr);
+          NotificationLoggerService.apiFetch('Stored ${leavesList.length} leaves for user $userId.');
+        }
+      } catch (e) {
+        NotificationLoggerService.error('Error in updateHolidaysAndLeaves fetching leaves: $e');
+      }
+    } catch (e) {
+      NotificationLoggerService.error('Error in updateHolidaysAndLeaves: $e');
+    }
+  }
 
   /// Overarching intelligent 7-day notification scheduler.
   /// Checks local cache; if expired, user changed, or company changed, fetches fresh API data and reschedules.
   static Future<void> scheduleAllNotifications({bool forceRefresh = false}) async {
     NotificationLoggerService.scheduling('--- SCHEDULE ALL NOTIFICATIONS START (forceRefresh: $forceRefresh) ---');
     
+    final prefs = await SharedPreferences.getInstance();
+
+    if (curentUser == null) {
+      final userStr = prefs.getString('data') ?? '';
+      if (userStr.isNotEmpty) {
+        try {
+          curentUser = jsonDecode(userStr);
+        } catch (_) {}
+      }
+    }
+
+    if (selectedcurentcompany == null) {
+      final compStr = prefs.getString('companysave') ?? '';
+      if (compStr.isNotEmpty) {
+        try {
+          selectedcurentcompany = GetCompanyData.fromJson(jsonDecode(compStr));
+        } catch (_) {}
+      }
+    }
+
     final userId = curentUser?['Id'];
     final companyId = selectedcurentcompany?.companyId;
 
     if (userId == null || companyId == null) {
       NotificationLoggerService.scheduling('Skipping scheduleAllNotifications: No logged-in user ($userId) or company selected ($companyId).');
+      return;
+    }
+
+    final role = curentUser?['Role']?.toString();
+    if (role == 'Admin' || role == 'Owner' || role == 'Sub-Admin') {
+      NotificationLoggerService.scheduling('User role is $role. Skipping reminder scheduling for admin/owner.');
       return;
     }
 
@@ -150,68 +231,24 @@ class ReminderNotificationService {
       } catch (e) { /* ignored */ }
     }
 
-    // 2. Fetch Employees and Holidays
-    List<Employeelists> employees = [];
-    try {
-      NotificationLoggerService.apiFetch('Calling GetEmpList API...');
-      final res = await Employeeclass().emppppapi();
-      if (res is List<Employeelists>) {
-        employees = res;
-        NotificationLoggerService.apiFetch('Fetched ${employees.length} employees.');
-      } else if (res is List) {
-        employees = res.map((e) => Employeelists.fromJson(Map<String, dynamic>.from(e))).toList();
-        NotificationLoggerService.apiFetch('Fetched & parsed ${employees.length} employees.');
-      }
-    } catch (e) {
-      NotificationLoggerService.error('Error fetching Employee list: $e');
-    }
+    // 2. Fetch and persist fresh holidays and leaves
+    await updateHolidaysAndLeaves();
 
-    List<GetHolidayViews> holidays = [];
-    try {
-      NotificationLoggerService.apiFetch('Calling GetHolidayList API...');
-      final res = await HolidayAPIS().getHolidays();
-      if (res is List<GetHolidayViews>) {
-        holidays = res;
-        NotificationLoggerService.apiFetch('Fetched ${holidays.length} holidays.');
-      } else if (res is List) {
-        holidays = res.map((e) => GetHolidayViews.fromJson(Map<String, dynamic>.from(e))).toList();
-        NotificationLoggerService.apiFetch('Fetched & parsed ${holidays.length} holidays.');
-      }
-    } catch (e) {
-      NotificationLoggerService.error('Error fetching Holiday list: $e');
-    }
-
-    // Also update local storage for shift reminders
-    // await updateHolidaysAndLeaves();
-
-    // 3. Generate and schedule notifications
-    // final now = DateTime.now();
-    // final items = NotificationGeneratorService.generateAll(
-    //   employees: employees,
-    //   holidays: holidays,
-    //   currentUserId: userId,
-    //   now: now,
-    // );
-
-    // final scheduledIds = await NotificationGeneratorService.scheduleItems(items);
-    // await NotificationStorageService.saveScheduleMetadata(
-    //   companyId: companyId,
-    //   userId: userId,
-    //   scheduledIds: scheduledIds,
-    // );
-
-    // 4. Run shift reminders
+    // 3. Run shift reminders
     await scheduleReminders();
 
-    // NotificationLoggerService.scheduling('--- SCHEDULE ALL NOTIFICATIONS COMPLETE (Refreshed: ${scheduledIds.length} events scheduled) ---');
+    // 4. Save metadata so repeated resumptions within today do not hammer APIs
+    await NotificationStorageService.saveScheduleMetadata(
+      companyId: companyId,
+      userId: userId,
+      scheduledIds: _lastScheduledReminderIds,
+    );
+
+    NotificationLoggerService.scheduling('--- SCHEDULE ALL NOTIFICATIONS COMPLETE ---');
   }
 
   static Future<String> scheduleReminders() async {
-    // Notification permission is now handled exclusively by PermissionFlowService.
-
-    // Note: iOS notification permissions are already requested in ReminderNotificationService.initialize()
-
-    // Safely cancel only previous shift reminder IDs (1..13 and 1000..1006) to avoid cancelling birthdays/holidays
+    // Safely cancel previous shift reminder IDs (1..13 and 1000..1006)
     for (int i = 0; i < 7; i++) {
       try {
         await notificationsPlugin.cancel(id: 1000 + i);
@@ -219,15 +256,14 @@ class ReminderNotificationService {
       } catch (e) { /* ignored */ }
     }
 
+    _lastScheduledReminderIds.clear();
+
     StringBuffer logStr = StringBuffer();
     void addLog(String msg) {
       NotificationLoggerService.scheduling('PUNCH_REMINDER: $msg');
     }
 
-
-
     final now = DateTime.now();
-
     final prefs = await SharedPreferences.getInstance();
 
     if (curentUser == null) {
@@ -235,6 +271,15 @@ class ReminderNotificationService {
       if (userStr.isNotEmpty) {
         try {
           curentUser = jsonDecode(userStr);
+        } catch (_) {}
+      }
+    }
+
+    if (selectedcurentcompany == null) {
+      final compStr = prefs.getString('companysave') ?? '';
+      if (compStr.isNotEmpty) {
+        try {
+          selectedcurentcompany = GetCompanyData.fromJson(jsonDecode(compStr));
         } catch (_) {}
       }
     }
@@ -279,24 +324,78 @@ class ReminderNotificationService {
 
     addLog('Parsed Times -> BeginTime: ${beginTime.hour}:${beginTime.minute} | EndTime: ${endTime.hour}:${endTime.minute}');
 
+    // ── Load Holidays (Level 1: Prefs, Level 2: LocalCacheService, Level 3: API) ──
     List<GetHolidayViews> holidays = [];
     final holidaysJson = prefs.getString('local_holidays_json_$userId');
     if (holidaysJson != null && holidaysJson.isNotEmpty) {
       try {
         holidays = getHolidayViewsFromJson(holidaysJson);
+        addLog('Loaded ${holidays.length} holidays from local storage.');
       } catch (e) {
         addLog('Error parsing stored holidays: $e');
       }
     }
 
+    if (holidays.isEmpty) {
+      try {
+        final cachedData = await LocalCacheService.instance.getCache('${LocalCacheService.keyMasterData}_holidays');
+        if (cachedData != null) {
+          final List<dynamic> jsonList = (cachedData is String) ? jsonDecode(cachedData) : cachedData;
+          holidays = jsonList.map((e) => GetHolidayViews.fromJson(Map<String, dynamic>.from(e))).toList();
+          if (holidays.isNotEmpty) {
+            await prefs.setString('local_holidays_json_$userId', jsonEncode(holidays.map((h) => h.toJson()).toList()));
+            addLog('Loaded ${holidays.length} holidays from LocalCacheService fallback.');
+          }
+        }
+      } catch (_) {}
+    }
+
+    if (holidays.isEmpty && selectedcurentcompany != null && curentUser != null) {
+      try {
+        final res = await HolidayAPIS().getHolidays();
+        if (res is List && res.isNotEmpty) {
+          holidays = res.map((h) => h is GetHolidayViews ? h : GetHolidayViews.fromJson(Map<String, dynamic>.from(h))).toList();
+          await prefs.setString('local_holidays_json_$userId', jsonEncode(holidays.map((h) => h.toJson()).toList()));
+          addLog('Fetched and cached ${holidays.length} holidays directly from API.');
+        }
+      } catch (_) {}
+    }
+
+    // ── Load Leaves (Level 1: Prefs, Level 2: leave_list_cache, Level 3: API) ──
     List<LeaveListData> leaves = [];
     final leavesJson = prefs.getString('local_leaves_json_$userId');
     if (leavesJson != null && leavesJson.isNotEmpty) {
       try {
         leaves = leaveListDataFromJson(leavesJson);
+        addLog('Loaded ${leaves.length} leaves from local storage.');
       } catch (e) {
         addLog('Error parsing stored leaves: $e');
       }
+    }
+
+    if (leaves.isEmpty) {
+      try {
+        final cachedJson = prefs.getString('leave_list_cache');
+        if (cachedJson != null && cachedJson.isNotEmpty) {
+          final List decoded = jsonDecode(cachedJson);
+          leaves = decoded.map((e) => LeaveListData.fromJson(Map<String, dynamic>.from(e))).toList();
+          if (leaves.isNotEmpty) {
+            await prefs.setString('local_leaves_json_$userId', jsonEncode(leaves.map((l) => l.toJson()).toList()));
+            addLog('Loaded ${leaves.length} leaves from leave_list_cache fallback.');
+          }
+        }
+      } catch (_) {}
+    }
+
+    if (leaves.isEmpty && selectedcurentcompany != null && curentUser != null) {
+      try {
+        final res = await LeaveApiService().userLeaveList();
+        if (res is List && res.isNotEmpty) {
+          leaves = res.map((l) => l is LeaveListData ? l : LeaveListData.fromJson(Map<String, dynamic>.from(l))).toList();
+          await prefs.setString('local_leaves_json_$userId', jsonEncode(leaves.map((l) => l.toJson()).toList()));
+          addLog('Fetched and cached ${leaves.length} leaves directly from API.');
+        }
+      } catch (_) {}
     }
 
     for (int i = 0; i < 7; i++) {
@@ -304,6 +403,7 @@ class ReminderNotificationService {
       final dateKey = _formatDateKey(targetDate);
       addLog('>> Processing Date: $dateKey');
 
+      // 1. Sunday check
       if (targetDate.weekday == DateTime.sunday) {
         addLog('Skipping reminders for $dateKey: Sunday');
         await notificationsPlugin.cancel(id: 1000 + i);
@@ -311,62 +411,58 @@ class ReminderNotificationService {
         continue;
       }
 
-      bool isHoliday = false;
+      // 2. Holiday check
+      GetHolidayViews? matchedHoliday;
       for (final holiday in holidays) {
-        if (holiday.holidayDate != null) {
-          final hDate = DateTime.tryParse(holiday.holidayDate!);
-          if (hDate != null && _isSameDay(hDate, targetDate)) {
-            isHoliday = true;
-            break;
-          }
+        if (_isHolidayOnDate(holiday, targetDate)) {
+          matchedHoliday = holiday;
+          break;
         }
       }
-      if (isHoliday) {
-        addLog('Skipping reminders for $dateKey: Holiday');
+
+      if (matchedHoliday != null) {
+        final hName = matchedHoliday.holidayName ?? 'Holiday';
+        addLog('Skipping reminders for $dateKey: Holiday ($hName)');
         await notificationsPlugin.cancel(id: 1000 + i);
         await notificationsPlugin.cancel(id: i * 2 + 1);
         continue;
       }
 
-      LeaveListData? approvedLeave;
+      // 3. Leave check
+      LeaveListData? matchedLeave;
       for (final leave in leaves) {
-        if (leave.empId == userId && leave.approveStatus == 'A' && leave.fromDate != null && leave.toDate != null) {
-          final fDate = DateTime.tryParse(leave.fromDate!);
-          final tDate = DateTime.tryParse(leave.toDate!);
-          if (fDate != null && tDate != null) {
-            if (_isDateWithinRange(targetDate, fDate, tDate)) {
-              approvedLeave = leave;
-              break;
-            }
-          }
+        if (_isUserLeaveOnDate(leave, userId, targetDate)) {
+          matchedLeave = leave;
+          break;
         }
       }
 
-      bool isFullDayLeave = false;
-      bool isHalfDayLeave = false;
+      bool skipPunchInForLeave = false;
+      bool skipPunchOutForLeave = false;
 
-      if (approvedLeave != null) {
-        final duration = approvedLeave.leaveDuration?.toString().trim() ?? '';
-        final dayType = approvedLeave.dayType?.toString().trim().toLowerCase() ?? '';
-        
-        if (duration == '0.5' || dayType.contains('half')) {
-          isHalfDayLeave = true;
-        } else {
-          isFullDayLeave = true;
+      if (matchedLeave != null) {
+        final bool isHalfDay = _isHalfDayLeave(matchedLeave);
+        final bool isFirstHalf = _isFirstHalfLeave(matchedLeave);
+        final bool isSecondHalf = _isSecondHalfLeave(matchedLeave);
+
+        if (!isHalfDay || (!isFirstHalf && !isSecondHalf)) {
+          // Full-Day leave (or unspecified half-day treated as full day leave)
+          addLog('Skipping reminders for $dateKey: Full-Day Leave (${matchedLeave.leaveTypeFName ?? 'Leave'})');
+          await notificationsPlugin.cancel(id: 1000 + i);
+          await notificationsPlugin.cancel(id: i * 2 + 1);
+          continue;
+        }
+
+        if (isFirstHalf) {
+          addLog('First-half leave for $dateKey: Punch-IN reminder skipped');
+          skipPunchInForLeave = true;
+          await notificationsPlugin.cancel(id: 1000 + i);
+        } else if (isSecondHalf) {
+          addLog('Second-half leave for $dateKey: Punch-OUT reminder skipped');
+          skipPunchOutForLeave = true;
+          await notificationsPlugin.cancel(id: i * 2 + 1);
         }
       }
-
-      if (isFullDayLeave) {
-        addLog('Skipping reminders for $dateKey: Approved Full-Day Leave');
-        await notificationsPlugin.cancel(id: 1000 + i);
-        await notificationsPlugin.cancel(id: i * 2 + 1);
-        continue;
-      }
-
-      final bool hasPunchedIn = (prefs.getBool('punched_in_$dateKey') ?? false) ||
-          (prefs.getBool('punched_in_\$dateKey') ?? false);
-      final bool hasPunchedOut = (prefs.getBool('punched_out_$dateKey') ?? false) ||
-          (prefs.getBool('punched_out_\$dateKey') ?? false);
 
       String formatTime(TimeOfDay time) {
         final int h = time.hour == 0 ? 12 : (time.hour > 12 ? time.hour - 12 : time.hour);
@@ -378,56 +474,79 @@ class ReminderNotificationService {
       final String prettyBeginTime = formatTime(beginTime);
       final String prettyEndTime = formatTime(endTime);
 
-      final punchInReminderTime = DateTime(targetDate.year, targetDate.month, targetDate.day, beginTime.hour, beginTime.minute)
-          .add(const Duration(minutes: 1));
-
-      if (punchInReminderTime.isAfter(now)) {
-        if (hasPunchedIn) {
-          addLog('   ❌ Skipped Punch-IN: User has already punched IN today.');
-          await notificationsPlugin.cancel(id: 1000 + i);
-        } else {
-          addLog('   ✅ Scheduled Punch-IN for: $punchInReminderTime');
-          String body = 'Your shift has already started at $prettyBeginTime! Please punch in if you haven\'t already.';
-          if (isHalfDayLeave) {
-            body += ' (Note: You have a Half Day leave today)';
-          }
-          await _scheduleNotification(
-            id: 1000 + i,
-            title: 'Shift Punch-In Reminder',
-            body: body,
-            scheduledTime: punchInReminderTime,
-          );
-        }
+      // 4. Punch IN reminder
+      if (skipPunchInForLeave) {
+        addLog('   ❌ Skipped Punch-IN: User has 1st Half leave on $dateKey.');
       } else {
-        addLog('   ❌ Skipped Punch-IN: The time $punchInReminderTime has already passed today.');
-        await notificationsPlugin.cancel(id: 1000 + i);
+        final bool hasPunchedIn = (prefs.getBool('punched_in_$dateKey') ?? false) ||
+            (prefs.getBool('punched_in_\$dateKey') ?? false);
+
+        final punchInReminderTime = DateTime(
+          targetDate.year,
+          targetDate.month,
+          targetDate.day,
+          beginTime.hour,
+          beginTime.minute,
+        ).add(const Duration(minutes: 1));
+
+        if (punchInReminderTime.isAfter(now)) {
+          if (hasPunchedIn) {
+            addLog('   ❌ Skipped Punch-IN: User has already punched IN today.');
+            await notificationsPlugin.cancel(id: 1000 + i);
+          } else {
+            addLog('   ✅ Scheduled Punch-IN for: $punchInReminderTime');
+            String body = 'Your shift has already started at $prettyBeginTime! Please punch in if you haven\'t already.';
+            await _scheduleNotification(
+              id: 1000 + i,
+              title: 'Shift Punch-In Reminder',
+              body: body,
+              scheduledTime: punchInReminderTime,
+            );
+            _lastScheduledReminderIds.add(1000 + i);
+          }
+        } else {
+          addLog('   ❌ Skipped Punch-IN: The time $punchInReminderTime has already passed today.');
+          await notificationsPlugin.cancel(id: 1000 + i);
+        }
       }
 
-      final punchOutReminderTime = DateTime(targetDate.year, targetDate.month, targetDate.day, endTime.hour, endTime.minute)
-          .add(const Duration(minutes: 1));
-
-      if (punchOutReminderTime.isAfter(now)) {
-        if (hasPunchedOut) {
-          addLog('   ❌ Skipped Punch-OUT: User has already punched OUT today.');
-          await notificationsPlugin.cancel(id: i * 2 + 1);
-        } else {
-          addLog('   ✅ Scheduled Punch-OUT for: $punchOutReminderTime');
-          String body = 'Your shift has already ended at $prettyEndTime! Please punch out if you haven\'t already.';
-          if (isHalfDayLeave) {
-            body = 'Your Half Day leave shift has already ended! Please punch out if you haven\'t already.';
-          }
-          await _scheduleNotification(
-            id: i * 2 + 1,
-            title: 'Upcoming Punch-Out',
-            body: body,
-            scheduledTime: punchOutReminderTime,
-          );
-        }
+      // 5. Punch OUT reminder
+      if (skipPunchOutForLeave) {
+        addLog('   ❌ Skipped Punch-OUT: User has 2nd Half leave on $dateKey.');
       } else {
-        addLog('   ❌ Skipped Punch-OUT: The time $punchOutReminderTime has already passed today.');
-        await notificationsPlugin.cancel(id: i * 2 + 1);
+        final bool hasPunchedOut = (prefs.getBool('punched_out_$dateKey') ?? false) ||
+            (prefs.getBool('punched_out_\$dateKey') ?? false);
+
+        final punchOutReminderTime = DateTime(
+          targetDate.year,
+          targetDate.month,
+          targetDate.day,
+          endTime.hour,
+          endTime.minute,
+        ).add(const Duration(minutes: 1));
+
+        if (punchOutReminderTime.isAfter(now)) {
+          if (hasPunchedOut) {
+            addLog('   ❌ Skipped Punch-OUT: User has already punched OUT today.');
+            await notificationsPlugin.cancel(id: i * 2 + 1);
+          } else {
+            addLog('   ✅ Scheduled Punch-OUT for: $punchOutReminderTime');
+            String body = 'Your shift has already ended at $prettyEndTime! Please punch out if you haven\'t already.';
+            await _scheduleNotification(
+              id: i * 2 + 1,
+              title: 'Upcoming Punch-Out',
+              body: body,
+              scheduledTime: punchOutReminderTime,
+            );
+            _lastScheduledReminderIds.add(i * 2 + 1);
+          }
+        } else {
+          addLog('   ❌ Skipped Punch-OUT: The time $punchOutReminderTime has already passed today.');
+          await notificationsPlugin.cancel(id: i * 2 + 1);
+        }
       }
     }
+
     addLog('--- REMINDER SCHEDULING COMPLETE ---');
     return logStr.toString();
   }
@@ -541,19 +660,160 @@ class ReminderNotificationService {
     return null;
   }
 
-  static String _formatDateKey(DateTime date) {
-    return '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+  /// Robust date parser supporting ISO, dd-MM-yyyy, dd/MM/yyyy, yyyy-MM-dd, MM-dd-yyyy, MM/dd/yyyy.
+  static DateTime? _parseDate(dynamic value) {
+    if (value == null) return null;
+    if (value is DateTime) {
+      return DateTime(value.year, value.month, value.day);
+    }
+    final raw = value.toString().trim();
+    if (raw.isEmpty || raw.toLowerCase() == 'null') return null;
+
+    final iso = DateTime.tryParse(raw);
+    if (iso != null) {
+      return DateTime(iso.year, iso.month, iso.day);
+    }
+
+    final datePart = raw.split(' ').first.trim();
+
+    if (datePart.contains('-')) {
+      final parts = datePart.split('-');
+      if (parts.length == 3) {
+        final p0 = int.tryParse(parts[0]);
+        final p1 = int.tryParse(parts[1]);
+        final p2 = int.tryParse(parts[2]);
+        if (p0 != null && p1 != null && p2 != null) {
+          if (parts[0].length == 4) {
+            // yyyy-MM-dd
+            return DateTime(p0, p1, p2);
+          } else if (parts[2].length == 4) {
+            int day = p0;
+            int month = p1;
+            int year = p2;
+            if (p0 <= 12 && p1 > 12) {
+              day = p1;
+              month = p0;
+            }
+            return DateTime(year, month, day);
+          }
+        }
+      }
+    } else if (datePart.contains('/')) {
+      final parts = datePart.split('/');
+      if (parts.length == 3) {
+        final p0 = int.tryParse(parts[0]);
+        final p1 = int.tryParse(parts[1]);
+        final p2 = int.tryParse(parts[2]);
+        if (p0 != null && p1 != null && p2 != null) {
+          if (parts[0].length == 4) {
+            // yyyy/MM/dd
+            return DateTime(p0, p1, p2);
+          } else if (parts[2].length == 4) {
+            int day = p0;
+            int month = p1;
+            int year = p2;
+            if (p0 <= 12 && p1 > 12) {
+              day = p1;
+              month = p0;
+            }
+            return DateTime(year, month, day);
+          }
+        }
+      }
+    }
+    return null;
   }
 
-  static bool _isSameDay(DateTime a, DateTime b) {
-    return a.year == b.year && a.month == b.month && a.day == b.day;
+  /// Checks if a holiday covers [targetDate], including multi-day holidays (enddate).
+  static bool _isHolidayOnDate(GetHolidayViews holiday, DateTime targetDate) {
+    final startDate = _parseDate(holiday.holidayDate);
+    if (startDate == null) return false;
+
+    DateTime endDate = _parseDate(holiday.enddate) ?? startDate;
+    if (endDate.isBefore(startDate)) {
+      endDate = startDate;
+    }
+
+    return _isDateWithinRange(targetDate, startDate, endDate);
+  }
+
+  /// Checks if a leave covers [targetDate] for the current user and has an active status.
+  static bool _isUserLeaveOnDate(LeaveListData leave, dynamic userId, DateTime targetDate) {
+    // 1. Employee matching
+    final leaveEmpId = leave.empId?.toString().trim();
+    final currentId = userId?.toString().trim();
+    if (leaveEmpId != null && leaveEmpId.isNotEmpty && currentId != null && currentId.isNotEmpty) {
+      if (leaveEmpId != currentId && leaveEmpId != '0') {
+        return false;
+      }
+    }
+
+    // 2. Active leave status (Approved or Pending)
+    if (!_isLeaveActiveStatus(leave.approveStatus)) {
+      return false;
+    }
+
+    // 3. Date range matching
+    final startDate = _parseDate(leave.fromDate);
+    if (startDate == null) return false;
+
+    DateTime endDate = _parseDate(leave.toDate) ?? startDate;
+    if (endDate.isBefore(startDate)) {
+      endDate = startDate;
+    }
+
+    return _isDateWithinRange(targetDate, startDate, endDate);
+  }
+
+  static bool _isLeaveActiveStatus(dynamic status) {
+    if (status == null) return false;
+    final s = status.toString().trim().toUpperCase();
+    if (s == 'A' || s == 'APPROVED' || s == 'TRUE' || s == '1') return true;
+    if (s == 'P' || s == 'PENDING') return true;
+    return false;
+  }
+
+  static bool _isHalfDayLeave(LeaveListData leave) {
+    final duration = leave.leaveDuration?.toString().trim().toLowerCase() ?? '';
+    final dayType = leave.dayType?.toString().trim().toLowerCase() ?? '';
+    final leaveDays = leave.leaveDays;
+
+    return duration == '0.5' ||
+        duration.contains('half') ||
+        dayType.contains('half') ||
+        leaveDays == 0.5;
+  }
+
+  static bool _isFirstHalfLeave(LeaveListData leave) {
+    if (!_isHalfDayLeave(leave)) return false;
+    final duration = leave.leaveDuration?.toString().trim().toLowerCase() ?? '';
+    final dayType = leave.dayType?.toString().trim().toLowerCase() ?? '';
+    return dayType.contains('1st') ||
+        dayType.contains('first') ||
+        duration.contains('1st') ||
+        duration.contains('first');
+  }
+
+  static bool _isSecondHalfLeave(LeaveListData leave) {
+    if (!_isHalfDayLeave(leave)) return false;
+    final duration = leave.leaveDuration?.toString().trim().toLowerCase() ?? '';
+    final dayType = leave.dayType?.toString().trim().toLowerCase() ?? '';
+    return dayType.contains('2nd') ||
+        dayType.contains('second') ||
+        duration.contains('2nd') ||
+        duration.contains('second');
+  }
+
+  static String _formatDateKey(DateTime date) {
+    return '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
   }
 
   static bool _isDateWithinRange(DateTime target, DateTime start, DateTime end) {
     final t = DateTime(target.year, target.month, target.day);
     final s = DateTime(start.year, start.month, start.day);
     final e = DateTime(end.year, end.month, end.day);
-    return !t.isBefore(s) && !t.isAfter(e);
+    final actualEnd = e.isBefore(s) ? s : e;
+    return !t.isBefore(s) && !t.isAfter(actualEnd);
   }
 }
 
@@ -566,4 +826,5 @@ class _LifecycleObserver extends WidgetsBindingObserver {
     }
   }
 }
+
 

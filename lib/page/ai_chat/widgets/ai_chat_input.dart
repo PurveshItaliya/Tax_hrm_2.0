@@ -26,10 +26,10 @@ class AiChatInput extends StatelessWidget {
 
     return Container(
       padding: EdgeInsets.only(
-        left: 14,
-        right: 14,
-        top: 10,
-        bottom: bottomPadding > 0 ? bottomPadding + 6 : 12,
+        left: 12,
+        right: 12,
+        top: 8,
+        bottom: bottomPadding > 0 ? bottomPadding + 4 : 10,
       ),
       decoration: BoxDecoration(
         color: isDark ? const Color(0xFF1C1C1E) : Colors.white,
@@ -42,7 +42,7 @@ class AiChatInput extends StatelessWidget {
         boxShadow: [
           BoxShadow(
             color: Colors.black.withOpacity(isDark ? 0.25 : 0.05),
-            blurRadius: 10,
+            blurRadius: 8,
             offset: const Offset(0, -2),
           ),
         ],
@@ -53,7 +53,7 @@ class AiChatInput extends StatelessWidget {
           // Text Input Field Container
           Expanded(
             child: Container(
-              constraints: const BoxConstraints(maxHeight: 120),
+              constraints: const BoxConstraints(maxHeight: 110),
               decoration: BoxDecoration(
                 color: isDark
                     ? const Color(0xFF2C2C2E)
@@ -75,12 +75,11 @@ class AiChatInput extends StatelessWidget {
                 textCapitalization: TextCapitalization.sentences,
                 style: TextStyle(
                   fontFamily: fontInterRegularString,
-                  fontSize: 14,
+                  fontSize: 13.5,
                   color: isDark ? Colors.white : const Color(0xFF1F2937),
                 ),
                 decoration: InputDecoration(
-                  hintText: hintText ??
-                      'Ask AI or apply leave (e.g. add today second half leave)...',
+                  hintText: hintText ?? 'Ask AI or apply leave...',
                   hintStyle: TextStyle(
                     fontFamily: fontInterRegularString,
                     fontSize: 13,
@@ -88,7 +87,7 @@ class AiChatInput extends StatelessWidget {
                   ),
                   border: InputBorder.none,
                   isDense: true,
-                  contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                  contentPadding: const EdgeInsets.symmetric(vertical: 9),
                 ),
                 onSubmitted: (_) {
                   if (!isLoading) onSend();
@@ -101,8 +100,8 @@ class AiChatInput extends StatelessWidget {
           // Send / Loading Button
           AnimatedContainer(
             duration: const Duration(milliseconds: 200),
-            height: 44,
-            width: 44,
+            height: 40,
+            width: 40,
             decoration: BoxDecoration(
               gradient: LinearGradient(
                 colors: isLoading
@@ -115,7 +114,7 @@ class AiChatInput extends StatelessWidget {
               boxShadow: [
                 BoxShadow(
                   color: ColorConst.themeColor.withOpacity(0.3),
-                  blurRadius: 6,
+                  blurRadius: 5,
                   offset: const Offset(0, 2),
                 ),
               ],
@@ -124,7 +123,7 @@ class AiChatInput extends StatelessWidget {
               color: Colors.transparent,
               child: InkWell(
                 onTap: isLoading ? null : onSend,
-                borderRadius: BorderRadius.circular(22),
+                borderRadius: BorderRadius.circular(20),
                 child: Center(
                   child: isLoading
                       ? const SizedBox(
@@ -139,7 +138,7 @@ class AiChatInput extends StatelessWidget {
                       : const Icon(
                           Icons.arrow_upward_rounded,
                           color: Colors.white,
-                          size: 22,
+                          size: 20,
                         ),
                 ),
               ),

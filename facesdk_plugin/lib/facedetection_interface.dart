@@ -5,7 +5,7 @@ import 'package:flutter/services.dart';
 abstract class FaceDetectionInterface {
   FaceDetectionInterface();
 
-  void onFaceDetected(faces) {
+   void onFaceDetected(faces) {
     throw UnimplementedError('platformVersion() has not been implemented.');
   }
 }

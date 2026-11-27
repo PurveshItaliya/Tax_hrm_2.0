@@ -21,66 +21,153 @@ import 'package:tax_hrm/utils/basicdata.dart';
 class AiChatRepository {
   final AiChatService _aiService;
 
-  // In-memory session cache for instant screen opening (Rule 2 & Level 1 Cache)
-  static final List<AiChatMessage> _memoryCache = [];
+  // In-memory session cache mapped by user session key (Rule 2 & Level 1 Cache)
+  static final Map<String, List<AiChatMessage>> _sessionMessageCache = {};
 
-  // Memory Cache for employee lists (Level 1 Cache)
-  static List<Employeelists> _cachedEmployees = [];
+  // Memory Cache for employee lists per company (Level 1 Cache)
+  static final Map<int, List<Employeelists>> _companyEmployeesCache = {};
 
   AiChatRepository({AiChatService? aiService})
       : _aiService = aiService ?? AiChatService();
 
+  /// Computes a unique session key based on UserId, Role, and CompanyId.
+  static String getCurrentSessionKey() {
+    final userId = (curentUser is Map)
+        ? (curentUser['Id'] ??
+            curentUser['id'] ??
+            curentUser['EmpId'] ??
+            curentUser['UserName'] ??
+            'user')
+        : 'user';
+    final role = (curentUser is Map && curentUser['Role'] != null)
+        ? curentUser['Role'].toString().trim().toLowerCase()
+        : (curentUser is Map && curentUser['role'] != null)
+            ? curentUser['role'].toString().trim().toLowerCase()
+            : 'employee';
+    final companyId = (selectedcurentcompany?.companyId != null &&
+            selectedcurentcompany!.companyId! > 0)
+        ? selectedcurentcompany!.companyId!
+        : (curentUser is Map && curentUser['CompanyId'] != null)
+            ? curentUser['CompanyId'].toString()
+            : '0';
+    return '${userId}_${role}_$companyId';
+  }
+
   /// Returns cached messages for instant display without waiting for network.
   List<AiChatMessage> getCachedMessages() {
-    return List.unmodifiable(_memoryCache);
+    final key = getCurrentSessionKey();
+    final list = _sessionMessageCache[key] ?? [];
+    return List.unmodifiable(list);
   }
 
   /// Saves a message to the session cache.
   void cacheMessage(AiChatMessage message) {
-    _memoryCache.add(message);
+    final key = getCurrentSessionKey();
+    _sessionMessageCache.putIfAbsent(key, () => []);
+    _sessionMessageCache[key]!.add(message);
   }
 
-  /// Clears the session cache.
+  /// Clears the session cache for the active user session.
   void clearCache() {
-    _memoryCache.clear();
+    final key = getCurrentSessionKey();
+    _sessionMessageCache[key]?.clear();
   }
 
-  /// Fetches company employees with memory cache first (Rule 2 & 3)
-  Future<List<Employeelists>> getCompanyEmployees() async {
-    if (_cachedEmployees.isNotEmpty) {
-      return _cachedEmployees;
-    }
-    if (allManinEmplyeList.isNotEmpty) {
-      _cachedEmployees = List.from(allManinEmplyeList);
-      return _cachedEmployees;
+  /// Clears all session caches across all users (e.g. on logout or app reset)
+  static void clearAllSessionCache() {
+    _sessionMessageCache.clear();
+    _companyEmployeesCache.clear();
+  }
+
+  /// Fetches active company employees for the logged-in admin's company only (Rule 2 & 3).
+  Future<List<Employeelists>> getCompanyEmployees({bool forceRefresh = false}) async {
+    // Only Admin / Sub-admin can fetch company employee list
+    final role = (curentUser is Map && curentUser['Role'] != null)
+        ? curentUser['Role'].toString().trim().toLowerCase()
+        : (curentUser is Map && curentUser['role'] != null)
+            ? curentUser['role'].toString().trim().toLowerCase()
+            : '';
+    final bool isAdmin = role == 'admin' || role == 'sub-admin';
+    if (!isAdmin) {
+      return [];
     }
 
+    final int currentCompanyId = (selectedcurentcompany?.companyId != null &&
+            selectedcurentcompany!.companyId! > 0)
+        ? selectedcurentcompany!.companyId!
+        : (curentUser is Map && curentUser['CompanyId'] != null)
+            ? int.tryParse(curentUser['CompanyId'].toString()) ?? 0
+            : 0;
+
+    // Invalidate cache if forced
+    if (forceRefresh) {
+      _companyEmployeesCache.remove(currentCompanyId);
+    }
+
+    if (_companyEmployeesCache.containsKey(currentCompanyId) &&
+        _companyEmployeesCache[currentCompanyId]!.isNotEmpty) {
+      return _companyEmployeesCache[currentCompanyId]!;
+    }
+
+    // 1. Try fresh fetch from API for the logged in company
     try {
       final list = await Employeeclass().emppppapi();
       if (list is List<Employeelists> && list.isNotEmpty) {
-        allManinEmplyeList = list;
-        _cachedEmployees = list;
-        return list;
+        final filtered = _filterActiveCompanyEmployees(list, currentCompanyId);
+        if (filtered.isNotEmpty) {
+          _companyEmployeesCache[currentCompanyId] = filtered;
+          return filtered;
+        }
       }
     } catch (e) {
       debugPrint('[AI_CHAT_REPO] Error fetching employees: $e');
     }
-    return _cachedEmployees;
+
+    // 2. Fallback to allManinEmplyeList, strictly filtered by current company and active status
+    if (allManinEmplyeList.isNotEmpty) {
+      final filtered = _filterActiveCompanyEmployees(allManinEmplyeList, currentCompanyId);
+      if (filtered.isNotEmpty) {
+        _companyEmployeesCache[currentCompanyId] = filtered;
+        return filtered;
+      }
+    }
+
+    return _companyEmployeesCache[currentCompanyId] ?? [];
   }
 
-  /// Returns unique display names of employees for admin hints
-  Future<List<String>> getEmployeeNames() async {
-    final list = await getCompanyEmployees();
+  /// Filters strictly for active employees of the specified companyId
+  List<Employeelists> _filterActiveCompanyEmployees(List<Employeelists> rawList, int companyId) {
+    return rawList.where((emp) {
+      // 1. Inactive check: do not show inactive or deleted employees
+      final bool isInactive = emp.isActive == false ||
+          (emp.flag != null && emp.flag!.trim().toUpperCase() == 'D');
+      if (isInactive) return false;
+
+      // 2. Company check: must match active logged-in admin's companyId
+      if (companyId > 0 && emp.companyId != null && emp.companyId! > 0) {
+        if (emp.companyId != companyId) return false;
+      }
+
+      // 3. Name validation
+      final name = '${emp.firstName ?? ''} ${emp.lastName ?? ''}'.trim();
+      return name.isNotEmpty;
+    }).toList();
+  }
+
+  /// Returns unique display names of active employees in the current company
+  Future<List<String>> getEmployeeNames({bool forceRefresh = false}) async {
+    final list = await getCompanyEmployees(forceRefresh: forceRefresh);
     final names = <String>[];
     for (final emp in list) {
       final first = (emp.firstName ?? '').trim();
       final last = (emp.lastName ?? '').trim();
       final full = '$first $last'.trim();
-      final displayName = first.isNotEmpty ? first : full;
+      final displayName = full.isNotEmpty ? full : first;
       if (displayName.isNotEmpty && !names.contains(displayName)) {
         names.add(displayName);
       }
     }
+    names.sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
     return names;
   }
 

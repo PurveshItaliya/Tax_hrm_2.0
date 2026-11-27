@@ -437,6 +437,7 @@ Widget buildLeaveTypeChips(Size size, LeaveUserProvider provider) {
 // Employee Dropdown Widget
 Widget buildEmployeeDropdown(Size size, LeaveUserProvider leaveProvider, EmployeMastServices empProvider) {
   return CustomDropdown<Employeelists>.searchRequest(
+    key: ValueKey('emp_dd_${leaveProvider.selectedEmployee?.id ?? 'none'}'),
     decoration: CustomDropdownDecoration(
       expandedBorder: Border.all(color: ColorConst.textBorder),
       closedBorder: Border.all(color: ColorConst.textBorder),
@@ -459,12 +460,11 @@ Widget buildEmployeeDropdown(Size size, LeaveUserProvider leaveProvider, Employe
       );
     },
     headerBuilder: (context, selectedItem, enabled) {
+      final name = "${selectedItem.firstName ?? ''} ${selectedItem.lastName ?? ''}".trim();
       return Text(
-        leaveProvider.selectedEmployee == null
-            ? selectEmployeeString
-            : "${leaveProvider.selectedEmployee!.firstName.toString()} ${leaveProvider.selectedEmployee!.lastName.toString()}",
+        name.isEmpty ? selectEmployeeString : name,
         style: TextStyle(
-          color: leaveProvider.selectedEmployee == null ? ColorConst.hintextColor : ColorConst.black,
+          color: ColorConst.black,
           fontFamily: fontInterMediumString,
           fontSize: 14,
         ),

@@ -304,4 +304,15 @@ class Employeelists {
     data['IsVisitor'] = isVisitor;
     return data;
   }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Employeelists &&
+          runtimeType == other.runtimeType &&
+          id != null &&
+          id == other.id;
+
+  @override
+  int get hashCode => id.hashCode;
 }

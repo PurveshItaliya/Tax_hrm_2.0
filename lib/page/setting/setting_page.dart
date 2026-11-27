@@ -32,6 +32,9 @@ import 'package:tax_hrm/provider/location_tracking_provider.dart';
 import 'package:tax_hrm/provider/selfie_punch_provider.dart';
 import 'package:tax_hrm/services/face_registration_sync_service.dart';
 import 'package:tax_hrm/page/whats_new/whats_new_screen.dart';
+import 'package:get/get.dart';
+import 'package:tax_hrm/controllers/ai_chat_controller.dart';
+import 'package:tax_hrm/repositories/ai_chat_repository.dart';
 
 class SettingPage extends StatefulWidget {
   const SettingPage({super.key});
@@ -237,6 +240,10 @@ class _SettingPageState extends State<SettingPage> with WidgetsBindingObserver {
                           payrollstoreDatalist = [];
                           positionlistt = [];
                           switchValue = false;
+                          AiChatRepository.clearAllSessionCache();
+                          if (Get.isRegistered<AiChatController>()) {
+                            Get.delete<AiChatController>();
+                          }
 
                           Provider.of<Userloginprovider>(
                             context,
@@ -582,6 +589,10 @@ class _SettingPageState extends State<SettingPage> with WidgetsBindingObserver {
               }
               await SaveUser().saveAdminSwitch(switchValue);
               await SaveUser().saveUserData(jsonEncode(curentUser));
+              // Invalidate AI Chat controller if active so role change resets AI Chat immediately
+              if (Get.isRegistered<AiChatController>()) {
+                Get.delete<AiChatController>();
+              }
               // Re-sync topics — role changed so old topics must be swapped
               await FcmTokenService.instance.updateTopicSubscriptions();
 
